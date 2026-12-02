@@ -10,7 +10,7 @@
 [![Arch Linux: AUR](https://img.shields.io/badge/Arch_Linux-AUR-1793D1.svg?logo=archlinux&logoColor=white)](#arch)
 [![Linux: Any Distro](https://img.shields.io/badge/Linux-Any_Distro-FCC624.svg?logo=linux&logoColor=black)](#linux--macos)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Shell: Bash](https://img.shields.io/badge/Shell-Bash-4EAA25.svg?logo=gnu-bash&logoColor=white)](https://www.gnu.org/software/bash/)
+[![Python: 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
 [![Local: No API Key Required](https://img.shields.io/badge/API--Key-Not%20Required-brightgreen.svg)](#)
 
 Have you ever spent 10 minutes staring at a terminal, trying to figure out what to write in your commit message? Or needed to quickly re-read an old commit, or hand it to an LLM? `gdiff` is built to solve exactly that, without the bloated dependencies, paid API keys, or heavy local setups that other commit-helpers force upon you.
@@ -25,25 +25,25 @@ Have you ever spent 10 minutes staring at a terminal, trying to figure out what 
 | :--- | :--- | :--- | :---: |
 | `gdiff` | your staged changes | clipboard | yes |
 | `gdiff -c [REF]` | the diff of a past commit | clipboard | yes |
-| `gdiff -m [REF]` | the message of a past commit | terminal | no |
+| `gdiff message [REF]` | the message of a past commit | terminal | no |
 
-Two modifiers tweak the output: `-p` prints instead of copying, and `-d` copies only the diff, without the rule. All three ports (Bash, Fish and PowerShell) support the same flags.
+Two modifiers tweak the diff output: `-p` prints instead of copying, and `-d` copies only the diff, without the rule. You can also manage your prompt rule with `gdiff rule <path|init|reset>`.
 
 ---
 
 ## The Philosophy Behind gdiff
 
 Most AI commit assistants are overly complicated. They demand:
-*   **Heavy environments**: Large `npm` installations and heavy runtime processes.
+*   **Heavy environments**: Large `npm` installations, heavy dependency trees, and background runtime processes.
 *   **Paid API Keys**: Subscriptions to proprietary models (which can get expensive).
 *   **Opaque and Static Prompts**: Prompts hardcoded behind the scenes that output generic, dry commit descriptions that do not truly capture the essence or tone of your work.
 
 `gdiff` takes a completely different, **human-centric, ultra-lightweight approach**:
 
 1.  **No API Keys & Completely Free**: It doesn't connect directly to any API. It sends your diffs + prompt guidelines to your system clipboard, so you can paste them anywhere: **any web LLM interface** (Gemini, ChatGPT, Claude), your **IDE-integrated AI chat**, or **any agent CLI** (opencode, Claude Code, Codex, agy). You can also teach your agent to run `gdiff --print` on its own, so it reads your rule and writes the commit for you, for example right after finishing a feature or a refactor.
-2.  **100% Customizable Prompts**: Your rules live in an open text file. You can easily tweak the guidelines to fit the way you work: your team's conventions, your project, or your personal style.
+2.  **100% Customizable Prompts**: Your rules live in a plain text file (`rule.txt`). You can easily tweak the guidelines to fit the way you work: your team's conventions, your project, or your personal style.
 3.  **Your Whole History, Not Just What Is Staged**: Write a message for new changes, or grab the diff and message of any past commit to read it, review it, or hand it to an LLM.
-4.  **Lightweight & Fast**: Written in a pure, highly-optimized shell script (**Bash**) with an optional native **Fish** version and a native **PowerShell** port, and zero dependencies other than `git` and a system clipboard command.
+4.  **Zero-Dependency & Cross-Platform**: Written in pure Python (3.10+) using only the standard library—no third-party packages required. Runs natively on **Linux**, **macOS**, and **Windows** with only `git` and a system clipboard tool.
 
 ---
 
@@ -51,7 +51,12 @@ Most AI commit assistants are overly complicated. They demand:
 
 ### 1. Installation
 
-You can install `gdiff` via your system's package manager or with the universal installer scripts.
+**Requirements:**
+*   **Python 3.10+**
+*   **Git**
+*   On Linux: a clipboard utility (`wl-clipboard` for Wayland, or `xclip` / `xsel` for X11). macOS (`pbcopy`) and Windows (`clip.exe`) have built-in clipboard tools.
+
+#### System Package Managers & Universal Installers
 
 | OS / Distro | Package Manager | Install Command | Update Command |
 | :--- | :--- | :--- | :--- |
@@ -61,65 +66,39 @@ You can install `gdiff` via your system's package manager or with the universal 
 | <a id="arch"></a>**Arch Linux** | AUR | `yay -S gdiff` <br> `paru -S gdiff` | `yay -S gdiff` <br> `paru -S gdiff` <br> (or simply `yay` / `paru`) |
 | <a id="linux--macos"></a>**Linux / macOS** (any distro) | Universal script | `curl -fsSL https://raw.githubusercontent.com/0Crazy-0/gdiff/main/install.sh \| sh` <br> (also works on Windows via **Git Bash / MSYS2**; see [Windows Installation](#windows-installation)) | re-run the same command |
 
-All the package managers above install the **Bash** version of `gdiff`. If you are a **Fish** user, see [Optional: Fish version (manual install)](#optional-fish-version-manual-install).
+#### Python Package Managers
 
-### Windows Installation (PowerShell / Git Bash)
-
-`gdiff` fully supports Windows through three channels: native **PowerShell**, **Git Bash / MSYS2**, and **WSL**.
-
-#### Windows Native (PowerShell): Recommended
-
-Open any PowerShell window and run:
-
-```powershell
-irm https://raw.githubusercontent.com/0Crazy-0/gdiff/main/windows-setup.ps1 | iex
-```
-
-The installer:
-* Downloads the PowerShell port (`gdiff.ps1`) into `~\.gdiff` and adds it to your user `PATH`.
-* Creates a `gdiff.cmd` shim so you can just type `gdiff` from any terminal: PowerShell, CMD, **Git Bash**, **Warp**, Windows Terminal, etc.
-* Uses the native `Set-Clipboard` cmdlet (no extra dependencies, only `git` is required).
-* Is **idempotent**: re-running it updates `gdiff` and never touches your custom rules at `%APPDATA%\gdiff\rule.txt`.
-
-#### Git Bash on Windows
-
-If you prefer working from **Git Bash** (bundled with Git for Windows), run the universal installer from a Git Bash terminal:
+Install `gdiff` globally using your preferred Python tool manager:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/0Crazy-0/gdiff/main/install.sh | sh
+# Using uv
+uv tool install gdiff-cli
+
+# Using pipx
+pipx install gdiff-cli
+
+# Using pip
+pip install gdiff-cli
 ```
 
-This installs the **Bash** version with `clip.exe` clipboard support (no extra clipboard tools needed). It also works in MSYS2/Cygwin environments.
-
-#### WSL
-
-The recommended way inside WSL depends on the distro you installed:
-
-* **Debian/Ubuntu, Fedora or Arch** → install `gdiff` from its package manager, exactly as on bare metal (see the [installation table](#1-installation) above). This way you get updates via `apt`/`dnf`/`yay` as usual.
-* **Any other distro** (or if you prefer not to use a package manager) → use the universal installer:
+Or install directly from GitHub:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/0Crazy-0/gdiff/main/install.sh | sh
+uv tool install git+https://github.com/0Crazy-0/gdiff.git
+# or
+pip install git+https://github.com/0Crazy-0/gdiff.git
 ```
 
-In both cases the Bash version works as-is inside WSL and uses `clip.exe` through WSL interop (no extra clipboard tools needed).
-
-### Optional: Fish Version (Manual Install)
-
-The packages only ship the Bash version. If you prefer to use `gdiff` natively from **Fish**, you can install the Fish version manually. The same commands work on **Arch Linux, Fedora, and Debian/Ubuntu**. Since `gdiff` is a pure shell script, there are no distro-specific steps:
+<details>
+<summary>Installing from a local clone (development)</summary>
 
 ```bash
 git clone https://github.com/0Crazy-0/gdiff.git
 cd gdiff
-sudo install -Dm755 fish/gdiff /usr/local/bin/gdiff
-sudo install -Dm644 share/rule.txt /usr/share/gdiff/rule.txt
+uv sync          # or: pip install -e .
 ```
 
-> **Note:** This overwrites the packaged `gdiff` binary with the Fish version. The Bash version stays available inside the repository (`bash/gdiff`) if you ever want to switch back; just re-run the same commands with `bash/gdiff` instead of `fish/gdiff`.
-
-Requirements for the Fish version: `fish` (obviously), `git`, and a clipboard command (`wl-clipboard`, `xclip`, or `xsel`).
-
-> **Platform note:** the Fish version is **Linux/macOS/WSL only** (there is no native Fish build for Windows). On Windows, use the [PowerShell version](#windows-installation) or the Bash version (Git Bash/MSYS2). Inside WSL, Fish works exactly like on Linux.
+</details>
 
 ### 2. Prepare Your Changes
 Stage the code changes you want to commit:
@@ -134,8 +113,9 @@ gdiff
 ```
 *Output:*
 ```text
-✓ Diff + rule copied to clipboard
+✓ Diff with default rule copied to clipboard
 ```
+*(If you have initialized a custom user rule or passed `-r`, it prints `✓ Diff with rule copied to clipboard`.)*
 
 ### 4. Ask the AI and Commit!
 Paste the clipboard contents into any AI chat, copy the suggested message, and commit:
@@ -147,22 +127,26 @@ git commit -m "feat(core): add authentication gateway"
 ## How-To Guides (Recipes)
 
 ### How to Customize the Default Prompt Rule
-`gdiff` allows you to customize the instructions sent to the AI. On your very first run, `gdiff` automatically initializes a personal rule file at `~/.config/gdiff/rule.txt` (on Windows: `%APPDATA%\gdiff\rule.txt`).
+Out of the box, `gdiff` uses its built-in conventional commits rule. To create your own editable copy in `~/.config/gdiff/rule.txt` (on Windows: `%APPDATA%\gdiff\rule.txt`):
 
-To write your own instructions:
+```bash
+gdiff rule init
+```
 
-1. Open the configuration file:
-   ```bash
-   nano ~/.config/gdiff/rule.txt
-   ```
-2. Edit the file to describe your preferred commit format, writing guidelines, or project constraints. The next time you run `gdiff`, your customized prompt will automatically be appended.
+Then open and edit the generated file:
+```bash
+nano ~/.config/gdiff/rule.txt
+```
 
-*(Note: If you ever want to reset your configuration back to the factory defaults, you can run `gdiff --restore-rule`.)*
+The next time you run `gdiff`, your customized prompt will automatically be appended.
+
+*   Check which rule file is currently active: `gdiff rule path`
+*   Reset your rule back to the built-in default: `gdiff rule reset`
 
 ### How to Use a One-off Rule
-To use a custom prompt file for a single execution:
+To use a custom `.txt` prompt file for a single execution:
 ```bash
-gdiff --rule ./custom-rules.md
+gdiff --rule ./custom-rules.txt
 # or
 gdiff -r ./custom-rules.txt
 ```
@@ -187,33 +171,33 @@ gdiff -c 2
 gdiff -c a1b2c3d
 
 # Copy the diff of a specific ref or tag
-gdiff -c v1.3.0
+gdiff -c v2.0.0
 
 # Print the diff of a commit to stdout without the rule
 gdiff -c 2 -d -p
 ```
 
-> **Note on merge commits:** Numeric positions count in `git log` order, so every reachable commit counts, including merge commits and the commits of merged branches. Regardless of position, for merge commits `gdiff` generates the diff against the first parent (the target branch that received the merge), so the diff shows all the changes introduced by the merge as a whole. The same position semantics apply to `--message`.
+> **Note on merge commits:** Numeric positions count in `git log` order, so every reachable commit counts, including merge commits and the commits of merged branches. Regardless of position, for merge commits `gdiff` generates the diff against the first parent (the target branch that received the merge), so the diff shows all the changes introduced by the merge as a whole. The same position semantics apply to `gdiff message`.
 
 ### How to View an Existing Commit Message
-If you only need to recall the exact message of a past commit (to reuse it, review it, or fix a likely typo) instead of its diff, use the `-m` or `--message` flag. It accepts the same kind of reference as `--commit` (a position, commit hash, or ref) and prints the message to the terminal exactly as it was written:
+If you only need to recall the exact message of a past commit (to reuse it, review it, or fix a typo) instead of its diff, use the `message` subcommand. It accepts the same kind of reference as `--commit` (a position, commit hash, or ref) and prints the message to the terminal exactly as it was written:
 
 ```bash
 # Print the message of the latest commit (HEAD)
-gdiff -m
+gdiff message
 
 # Print the message of the second most recent commit
-gdiff -m 2
+gdiff message 2
 
 # Print the message of a specific commit by hash or ref
-gdiff -m a1b2c3d
-gdiff -m v1.3.0
+gdiff message a1b2c3d
+gdiff message v2.0.0
 
 # Add a header with hash, author and date above the message
-gdiff -m 2 -i
+gdiff message 2 -i
 ```
 
-*Output of `gdiff -m -i`:*
+*Output of `gdiff message -i`:*
 ```text
 Commit: a1b2c3d4e5f6...
 Short:  a1b2c3d
@@ -223,45 +207,62 @@ Date:   Sat Nov 7 20:35:55 2026 -0500
 feat(core): add authentication gateway
 ```
 
-> **Note:** `--message` prints to the terminal and never touches the clipboard or your rule file, so it skips the rule resolution entirely. It cannot be combined with `-c`, `-r`, `-p`, `-d`, `--restore-rule` or `--rule-path`.
+> **Note:** `gdiff message` prints to the terminal and never touches the clipboard or your rule file, so it skips rule resolution entirely. It cannot be combined with `-c`, `-r`, `-p`, or `-d`.
 
 ---
 
 ## Reference
 
-### CLI Flags
+### Usage
+```text
+gdiff [flags]
+gdiff <command> [args]
+```
+
+### Default Flags (`gdiff [flags]`)
 
 | Flag | Long Option | Description |
 | :--- | :--- | :--- |
 | `-c [REF]` | `--commit [REF]` | Diff of a commit: position, hash or ref (default: `1` = latest commit `HEAD`). Positions count from the latest commit in `git log` order, including merge commits and the commits of merged branches. |
-| `-m [REF]` | `--message [REF]` | Print the commit message of a commit to the terminal: position, hash or ref (default: `1` = latest commit `HEAD`). Prints exactly as written, without using any rule or the clipboard. |
-| `-i` | `--info` | With `--message`: prepend a header with the commit hash, short hash, author and date. |
-| `-r <file>` | `--rule <file>` | Path to a custom rules file (`.txt` or `.md`) to append instead of the default. |
-| `-p` | `--print` | Stream the output directly to `stdout` rather than saving it to the clipboard. |
-| `-d` | `--diff-only` | Copy only the diff to clipboard, without appending the rule. |
-| | `--restore-rule` | Re-create or restore the default conventional commit rule in `~/.config/gdiff/rule.txt` (on Windows: `%APPDATA%\gdiff\rule.txt`). |
-| | `--rule-path` | Output the file path of the rule file currently chosen by the resolution engine. |
+| `-r <file>` | `--rule <file>` | Path to a custom rule file (`.txt`) to append instead of the default. Cannot be combined with `-d`. |
+| `-p` | `--print` | Print the output directly to `stdout` instead of copying to the clipboard. |
+| `-d` | `--diff-only` | Copy only the diff, without appending the rule. Cannot be combined with `-r`. |
 | `-v` | `--version` | Display the installed version. |
-| `-h` | `--help` | Show usage instructions. |
+| `-h` | `--help` | Show help information. |
 
-All flags are available in the Bash, Fish and PowerShell versions.
+### Commands
+
+#### `gdiff message [REF] [-i]`
+Print a commit message to the terminal, exactly as written.
+
+| Argument / Flag | Description |
+| :--- | :--- |
+| `REF` | Commit position, hash or ref (default: `1` = latest commit `HEAD`). |
+| `-i`, `--info` | Prepend a header with the commit hash, short hash, author and date. |
+| `-h`, `--help` | Show help information for `message`. |
+
+#### `gdiff rule <path|init|reset>`
+Show which rule file is used and manage your personal rule file.
+
+| Action | Description |
+| :--- | :--- |
+| `path` | Show which rule file is currently being used. |
+| `init` | Create an editable copy of the built-in default rule in your config directory (does not overwrite an existing file). |
+| `reset` | Overwrite your user rule file with the built-in default rule (prompts for confirmation if one exists). |
 
 ### Rule Precedence Order
 `gdiff` evaluates which rule file to use in the following strict hierarchy (from highest priority to lowest):
 
-1. **Command-Line Override**: `--rule <file>` option.
-2. **gdiff Dev Repository**: Only active when running `gdiff` directly from its own cloned source repository (e.g. `./bash/gdiff`). Uses the local `share/rule.txt` for developer convenience.
-3. **User Config Plaintext**: `~/.config/gdiff/rule.txt` (on Windows: `%APPDATA%\gdiff\rule.txt`)
-4. **User Config Markdown**: `~/.config/gdiff/rule.md` (on Windows: `%APPDATA%\gdiff\rule.md`)
-5. **System-Wide Default**: `/usr/share/gdiff/rule.txt` (no system-wide default on Windows)
+1. **Command-Line Override**: `--rule <file>` / `-r <file>` (must have a `.txt` extension).
+2. **User Config**: `~/.config/gdiff/rule.txt` on Linux/macOS (respects `$XDG_CONFIG_HOME`), or `%APPDATA%\gdiff\rule.txt` on Windows. You can override the config directory on any OS with `$GDIFF_CONFIG_HOME`.
+3. **Built-in Default Rule**: The default rule packaged inside `gdiff`.
 
 ### Supported Clipboard Managers
-`gdiff` features smart fallback capability, detecting active desktop servers to automatically choose the correct command:
-*   **Wayland**: `wl-copy` (from `wl-clipboard`)
-*   **X11 (Xorg)**: `xclip` or `xsel`
+`gdiff` automatically detects your environment and picks the right clipboard tool:
+*   **Wayland**: `wl-copy` (from `wl-clipboard`, when `WAYLAND_DISPLAY` is set)
+*   **X11 (Xorg)**: `xclip` or `xsel` (when `DISPLAY` is set)
 *   **macOS**: `pbcopy` (built-in)
-*   **Windows (PowerShell)**: `Set-Clipboard` (built-in)
-*   **WSL / Git Bash**: `clip.exe` (built-in)
+*   **Windows / WSL / Git Bash**: `clip.exe` (built-in)
 
 ---
 
@@ -273,10 +274,7 @@ Many tools in the modern ecosystem execute API requests directly. While convenie
 *   **Obsolescence**: As models are deprecated, the client must be continuously updated.
 *   **Ineffective Prompts**: Hardcoded prompts cannot easily adapt to diverse workspaces.
 
-By decoupling context gathering (`git diff`, `git show`) and instruction formatting (`rule.txt`) from AI querying, `gdiff` remains incredibly resilient. The clipboard acts as a universal bridge, allowing you to use cutting-edge web models, local desktop clients, agent CLIs, or your workplace's AI endpoints seamlessly and at zero cost.
-
-### Optional Fish Implementation
-`gdiff` also provides a native **Fish** implementation (`fish/gdiff`), written from scratch in Fish to avoid unnecessary subprocess invocations and guarantee fast startup times. Since it is not shipped by the packages, it must be installed manually (see [Optional: Fish version (manual install)](#optional-fish-version-manual-install)).
+By decoupling context gathering (`git diff`, `git show`, `git log`) and instruction formatting (`rule.txt`) from AI querying, `gdiff` remains resilient. The clipboard acts as a universal bridge, allowing you to use cutting-edge web models, local desktop clients, agent CLIs, or your workplace's AI endpoints seamlessly and at zero cost.
 
 ---
 
