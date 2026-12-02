@@ -34,7 +34,9 @@ def test_detect_returns_the_command_and_encoding_of_the_installed_tool(
     assert clipboard.detect() == DETECTED[tool]
 
 
-def test_detect_finds_nothing_on_a_machine_without_clipboard_tools(machine: _Machine) -> None:
+def test_detect_finds_nothing_on_a_machine_without_clipboard_tools(
+    machine: _Machine,
+) -> None:
     machine.environ.update(ENVIRON)
 
     assert clipboard.detect() is None

@@ -210,7 +210,9 @@ def test_commit_message_with_info_only_trims_trailing_newlines_of_the_header(
 # _run
 
 
-def test_run_calls_git_with_the_given_arguments(fake_subprocess: _FakeSubprocess) -> None:
+def test_run_calls_git_with_the_given_arguments(
+    fake_subprocess: _FakeSubprocess,
+) -> None:
     git._run("rev-parse", "--git-dir")
 
     assert fake_subprocess.commands == [["git", "rev-parse", "--git-dir"]]

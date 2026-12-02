@@ -111,7 +111,9 @@ def test_main_points_stdout_at_devnull_on_a_broken_pipe(main_env: _MainEnv) -> N
     assert main_env.fake_os.duplicated == [(DEVNULL_FD, STDOUT_FD)]
 
 
-def test_main_catches_a_broken_pipe_raised_by_the_final_flush(main_env: _MainEnv) -> None:
+def test_main_catches_a_broken_pipe_raised_by_the_final_flush(
+    main_env: _MainEnv,
+) -> None:
     main_env.stdout.flush_error = BrokenPipeError()
 
     assert cli.main([]) == 1
@@ -272,7 +274,9 @@ def test_dispatch_without_arguments_runs_generate(dispatch_env: _DispatchEnv) ->
     assert [name for name, _ in dispatch_env.ran] == ["generate"]
 
 
-def test_dispatch_runs_generate_with_the_parsed_flags(dispatch_env: _DispatchEnv) -> None:
+def test_dispatch_runs_generate_with_the_parsed_flags(
+    dispatch_env: _DispatchEnv,
+) -> None:
     code = cli._dispatch(["-p"])
 
     assert code == 10
@@ -280,7 +284,9 @@ def test_dispatch_runs_generate_with_the_parsed_flags(dispatch_env: _DispatchEnv
     assert dispatch_env.ran[0][1].print_only is True
 
 
-def test_dispatch_runs_message_with_the_parsed_arguments(dispatch_env: _DispatchEnv) -> None:
+def test_dispatch_runs_message_with_the_parsed_arguments(
+    dispatch_env: _DispatchEnv,
+) -> None:
     code = cli._dispatch(["message", "abc123"])
 
     assert code == 20
@@ -288,7 +294,9 @@ def test_dispatch_runs_message_with_the_parsed_arguments(dispatch_env: _Dispatch
     assert dispatch_env.ran[0][1].ref == "abc123"
 
 
-def test_dispatch_runs_rule_with_the_parsed_arguments(dispatch_env: _DispatchEnv) -> None:
+def test_dispatch_runs_rule_with_the_parsed_arguments(
+    dispatch_env: _DispatchEnv,
+) -> None:
     code = cli._dispatch(["rule", "path"])
 
     assert code == 30
@@ -322,7 +330,9 @@ def test_unknown_command_runs_nothing(dispatch_env: _DispatchEnv) -> None:
 # _dispatch: flags that do not mix with a command
 
 
-def test_command_cannot_be_combined_with_a_generate_flag(dispatch_env: _DispatchEnv) -> None:
+def test_command_cannot_be_combined_with_a_generate_flag(
+    dispatch_env: _DispatchEnv,
+) -> None:
     err = _dispatch_error(["-p", "message"])
 
     assert str(err) == "'message' cannot be combined with -p."

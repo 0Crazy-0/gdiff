@@ -23,7 +23,9 @@ def test_red_leaves_the_text_alone_when_not_a_terminal() -> None:
     assert ui.red("boom", _Stream(tty=False)) == "boom"
 
 
-def test_red_checks_the_given_stream_not_stderr(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_red_checks_the_given_stream_not_stderr(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     _install(monkeypatch, stderr_tty=False)
 
     assert ui.red("boom", _Stream(tty=True)) == f"{RED}boom{RESET}"
@@ -107,7 +109,9 @@ def test_paint_helpers_default_does_not_look_at_stderr(
 # error
 
 
-def test_error_prints_the_label_and_message_to_stderr(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_error_prints_the_label_and_message_to_stderr(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     io = _install(monkeypatch)
 
     ui.error("Error:", "boom")
@@ -158,7 +162,9 @@ def test_success_prints_a_check_mark_and_the_message_to_stdout(
     assert io.stderr.written == ""
 
 
-def test_success_paints_only_the_check_mark_green(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_success_paints_only_the_check_mark_green(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     io = _install(monkeypatch, stdout_tty=True)
 
     ui.success("done")
@@ -251,7 +257,9 @@ def test_paint_leaves_the_text_alone_when_not_a_terminal() -> None:
     assert ui._paint("<code>", "text", _Stream(tty=False)) == "text"
 
 
-def test_paint_leaves_the_text_alone_when_no_color_is_set(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_paint_leaves_the_text_alone_when_no_color_is_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setenv("NO_COLOR", "1")
 
     assert ui._paint("<code>", "text", _Stream(tty=True)) == "text"
