@@ -64,7 +64,9 @@ def test_paint_helpers_leave_the_text_alone_when_not_a_terminal(paint) -> None: 
 
 @pytest.mark.parametrize(("paint", "code"), [(ui.green, GREEN), (ui.bold, BOLD)])
 def test_paint_helpers_check_the_given_stream_not_stdout(
-    paint, code: str, monkeypatch: pytest.MonkeyPatch  # type: ignore[no-untyped-def]
+    paint,
+    code: str,
+    monkeypatch: pytest.MonkeyPatch,  # type: ignore[no-untyped-def]
 ) -> None:
     _install(monkeypatch, stdout_tty=False)
 
@@ -73,7 +75,8 @@ def test_paint_helpers_check_the_given_stream_not_stdout(
 
 @pytest.mark.parametrize("paint", [ui.green, ui.bold])
 def test_paint_helpers_ignore_stdout_when_the_given_stream_is_not_a_terminal(
-    paint, monkeypatch: pytest.MonkeyPatch  # type: ignore[no-untyped-def]
+    paint,
+    monkeypatch: pytest.MonkeyPatch,  # type: ignore[no-untyped-def]
 ) -> None:
     _install(monkeypatch, stdout_tty=True)
 
@@ -82,7 +85,9 @@ def test_paint_helpers_ignore_stdout_when_the_given_stream_is_not_a_terminal(
 
 @pytest.mark.parametrize(("paint", "code"), [(ui.green, GREEN), (ui.bold, BOLD)])
 def test_paint_helpers_default_to_stdout(
-    paint, code: str, monkeypatch: pytest.MonkeyPatch  # type: ignore[no-untyped-def]
+    paint,
+    code: str,
+    monkeypatch: pytest.MonkeyPatch,  # type: ignore[no-untyped-def]
 ) -> None:
     _install(monkeypatch, stdout_tty=True, stderr_tty=False)
 
@@ -91,7 +96,8 @@ def test_paint_helpers_default_to_stdout(
 
 @pytest.mark.parametrize("paint", [ui.green, ui.bold])
 def test_paint_helpers_default_does_not_look_at_stderr(
-    paint, monkeypatch: pytest.MonkeyPatch  # type: ignore[no-untyped-def]
+    paint,
+    monkeypatch: pytest.MonkeyPatch,  # type: ignore[no-untyped-def]
 ) -> None:
     _install(monkeypatch, stdout_tty=False, stderr_tty=True)
 
