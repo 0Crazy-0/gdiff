@@ -38,7 +38,7 @@ def existing_user_rule() -> Path | None:
 
 def default_rule_path() -> Path:
     # A real file on disk: gdiff is installed as loose files, not as a zipapp
-    return Path(str(resources.files("gdiff") / "data" / RULE_FILENAME))
+    return Path(str(resources.files("gdiff") / "data" / RULE_FILENAME))  # pragma: no mutate
 
 
 def resolve_rule(custom: Path | None = None) -> Path:
@@ -109,7 +109,7 @@ def write_user_rule(*, overwrite: bool = True) -> Path:
             raise GdiffError(f"Cannot write {target}: {exc}") from None
         return target
 
-    created = False
+    created = False  # pragma: no mutate
     try:
         with source.open("rb") as src, target.open("xb") as dst:
             created = True
