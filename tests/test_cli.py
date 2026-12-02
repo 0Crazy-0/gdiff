@@ -122,15 +122,19 @@ def test_main_catches_a_broken_pipe_raised_by_the_final_flush(main_env: _MainEnv
 
 
 def test_parser_error_raises_a_gdiff_error_with_the_message() -> None:
+    parser = cli._Parser()
+
     with pytest.raises(GdiffError) as excinfo:
-        cli._Parser().error("bad flag")
+        parser.error("bad flag")
 
     assert str(excinfo.value) == "bad flag"
 
 
 def test_parser_error_hints_at_help() -> None:
+    parser = cli._Parser()
+
     with pytest.raises(GdiffError) as excinfo:
-        cli._Parser().error("bad flag")
+        parser.error("bad flag")
 
     assert excinfo.value.hint == "  Run 'gdiff --help' for usage."
 

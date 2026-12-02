@@ -112,9 +112,10 @@ def test_outside_a_repo_nothing_else_runs(env: _Env, monkeypatch: pytest.MonkeyP
     stdout = _FakeStdout()
     monkeypatch.setattr(sys, "stdout", stdout)
     env.in_repo = False
+    args = _args()
 
     with pytest.raises(GdiffError) as excinfo:
-        message.run(_args())
+        message.run(args)
 
     assert str(excinfo.value) == "Not inside a git repository."
     assert env.resolved == []

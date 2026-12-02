@@ -182,9 +182,10 @@ def test_copy_diff_only(env: _Env, capsys: pytest.CaptureFixture[str]) -> None:
 
 def test_nothing_staged_raises(env: _Env) -> None:
     env.has_staged = False
+    args = _args(diff_only=True)
 
     with pytest.raises(GdiffError) as excinfo:
-        generate.run(_args(diff_only=True))
+        generate.run(args)
 
     assert str(excinfo.value) == "Use 'git add' to stage your changes first."
     assert excinfo.value.label == "Nothing staged."

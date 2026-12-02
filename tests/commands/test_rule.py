@@ -183,8 +183,10 @@ def test_run_calls_the_handler_of_the_action(actions: list[str], action: str) ->
 
 
 def test_run_without_an_action_raises(actions: list[str]) -> None:
+    args = _args(action=None)
+
     with pytest.raises(GdiffError) as excinfo:
-        rule.run(_args(action=None))
+        rule.run(args)
 
     assert str(excinfo.value) == f"Command 'rule' requires an action: {VALID_ACTIONS}."
     assert actions == []
@@ -192,8 +194,10 @@ def test_run_without_an_action_raises(actions: list[str]) -> None:
 
 @pytest.mark.parametrize("action", ["bogus", "PATH", ""])
 def test_run_with_an_unknown_action_raises(actions: list[str], action: str) -> None:
+    args = _args(action=action)
+
     with pytest.raises(GdiffError) as excinfo:
-        rule.run(_args(action=action))
+        rule.run(args)
 
     assert str(excinfo.value) == f"Unknown rule action: '{action}'. Valid actions: {VALID_ACTIONS}."
     assert actions == []
