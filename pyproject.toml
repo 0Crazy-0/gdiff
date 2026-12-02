@@ -1,16 +1,45 @@
 [project]
 name = "gdiff-cli"
-version = "2.0.0"
+dynamic = ["version"]
 description = "Copy your git diff plus a commit-message rule to the clipboard"
+readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "crazy", email = "0crazy.dev@gmail.com" }]
+keywords = ["git", "diff", "commit", "conventional-commits", "clipboard", "llm", "cli"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Version Control :: Git",
+    "Topic :: Utilities",
+]
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/0Crazy-0/gdiff"
+Issues = "https://github.com/0Crazy-0/gdiff/issues"
+Changelog = "https://github.com/0Crazy-0/gdiff/releases"
 
 [project.scripts]
 gdiff = "gdiff.cli:main"
 
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
+
+[tool.setuptools.dynamic]
+version = { attr = "gdiff.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
 
 [tool.setuptools.package-data]
 gdiff = ["data/rule.txt"]
