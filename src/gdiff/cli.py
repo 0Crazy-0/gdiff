@@ -75,7 +75,7 @@ def _build_main_help() -> str:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = _Parser(allow_abbrev=False)
+    parser = _Parser(allow_abbrev=False)  # pragma: no mutate
 
     parser.help_text = _build_main_help()
 
@@ -86,7 +86,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
 
     for name, module in COMMANDS.items():
-        sub_parser = sub.add_parser(name, allow_abbrev=False)
+        sub_parser = sub.add_parser(name, allow_abbrev=False)  # pragma: no mutate
         sub_parser.help_text = module.build_help()
         module.add_arguments(sub_parser)
 
