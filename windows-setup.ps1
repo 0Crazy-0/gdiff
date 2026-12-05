@@ -29,14 +29,24 @@ function Abort {
     throw ((@($Message) + $Details) -join "`n")
 }
 
-function Ohai {
+function Show-Line {
+    param([string]$Message = '')
+    Write-Host $Message
+}
+
+function Show-Step {
     param([string]$Message)
     Write-Host "==> $Message"
 }
 
-function Warn {
+function Show-Warning {
     param([string]$Message)
     Write-Host "Warning: $Message" -ForegroundColor Yellow
+}
+
+function Show-Error {
+    param([string]$Message)
+    Write-Host "Error: $Message" -ForegroundColor Red
 }
 
 function Test-Command {
@@ -80,7 +90,7 @@ function Install-Uv {
     try {
         $installer = Join-Path $tmpDir 'uv-install.ps1'
 
-        Ohai "Installing uv with its official installer ($UvInstallerUrl)"
+        Show-Step "Installing uv with its official installer ($UvInstallerUrl)"
         try {
             Invoke-WebRequest -Uri $UvInstallerUrl -OutFile $installer -UseBasicParsing
         } catch {
@@ -104,7 +114,7 @@ function Install-Uv {
 }
 
 function Install-WithUv {
-    Ohai "Installing $Package with uv"
+    Show-Step "Installing $Package with uv"
     # --reinstall also makes a re-run pick up the latest release
     & uv tool install --reinstall --no-build $Package
     if ($LASTEXITCODE -ne 0) {
@@ -126,7 +136,7 @@ function Install-WithUv {
 }
 
 function Install-WithPipx {
-    Ohai "Installing $Package with pipx"
+    Show-Step "Installing $Package with pipx"
     # One single argument, so PowerShell cannot split or reinterpret it
     $pipArgs = '--pip-args=--only-binary=:all:'
     & pipx install --force $pipArgs $Package
@@ -145,27 +155,27 @@ function Install-WithPipx {
 
 function Confirm-Install {
     if (-not (Test-OnPath $script:BinDir (Get-PersistedPath))) {
-        Write-Host ''
-        Warn "$($script:BinDir) is not on your PATH."
-        Write-Host 'Open a new terminal. If "gdiff" is still not found, run:'
-        Write-Host "  $($script:PathHint)"
+        Show-Line
+        Show-Warning "$($script:BinDir) is not on your PATH."
+        Show-Line 'Open a new terminal. If "gdiff" is still not found, run:'
+        Show-Line "  $($script:PathHint)"
     }
 
     $found = Get-Command gdiff -CommandType Application -ErrorAction SilentlyContinue |
         Select-Object -First 1
     $expected = Join-Path $script:BinDir 'gdiff.exe'
     if ($found -and $found.Source -ne $expected) {
-        Write-Host ''
-        Warn "another gdiff at $($found.Source) takes precedence over the one just installed ($expected)."
+        Show-Line
+        Show-Warning "another gdiff at $($found.Source) takes precedence over the one just installed ($expected)."
         if ($found.Source.StartsWith($script:LegacyDir, [StringComparison]::OrdinalIgnoreCase)) {
-            Write-Host 'It comes from the old installer. Remove it with:'
-            Write-Host "  Remove-Item -Recurse -Force '$($script:LegacyDir)'"
+            Show-Line 'It comes from the old installer. Remove it with:'
+            Show-Line "  Remove-Item -Recurse -Force '$($script:LegacyDir)'"
         }
     }
 
-    Write-Host ''
-    Ohai 'gdiff installed successfully!'
-    Write-Host 'Run "gdiff --help" to get started, or "gdiff rule init" to create an editable rule.'
+    Show-Line
+    Show-Step 'gdiff installed successfully!'
+    Show-Line 'Run "gdiff --help" to get started, or "gdiff rule init" to create an editable rule.'
 }
 
 function Main {
@@ -207,6 +217,6 @@ try {
     Main
 } catch {
     $lines = $_.Exception.Message -split "`n"
-    Write-Host "Error: $($lines[0])" -ForegroundColor Red
-    $lines | Select-Object -Skip 1 | ForEach-Object { Write-Host $_ }
+    Show-Error $lines[0]
+    $lines | Select-Object -Skip 1 | ForEach-Object { Show-Line $_ }
 }
