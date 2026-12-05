@@ -156,6 +156,11 @@ jobs:
           echo "GPG_KEY_ID=$KEY_ID" >> "$GITHUB_ENV"
           echo "Imported GPG key: $KEY_ID"
 
+      - name: Install apt-utils
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends apt-utils
+
       - name: Publish apt repository to gh-pages
         env:
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
