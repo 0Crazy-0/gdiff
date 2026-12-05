@@ -95,8 +95,14 @@ pip install git+https://github.com/0Crazy-0/gdiff.git
 ```bash
 git clone https://github.com/0Crazy-0/gdiff.git
 cd gdiff
-uv sync          # or: pip install -e .
-uv run gdiff --version   # uv does not activate .venv, so prefix commands with "uv run"
+
+# Using uv (uv does not activate .venv, so prefix commands with "uv run")
+uv sync
+uv run gdiff --version
+
+# Using pip
+pip install -e .
+gdiff --version
 ```
 
 </details>
