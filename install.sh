@@ -88,10 +88,12 @@ install_uv() {
 
   ohai "Installing uv with its official installer ($UV_INSTALLER_URL)"
   download "$UV_INSTALLER_URL" > "$tmp_dir/uv-install.sh" || abort "could not download the uv installer."
-  sh "$tmp_dir/uv-install.sh" || abort "the uv installer failed."
+
+  uv_dir="${XDG_BIN_HOME:-$HOME/.local/bin}"
+  UV_INSTALL_DIR="$uv_dir" sh "$tmp_dir/uv-install.sh" || abort "the uv installer failed."
 
   # The uv installer edits your shell profile, but that does not reach this process
-  PATH="${XDG_BIN_HOME:-$HOME/.local/bin}:$PATH"
+  PATH="$uv_dir:$PATH"
   export PATH
   has uv || abort "uv was installed but it is not on PATH." \
                   "Open a new terminal and re-run this script."
