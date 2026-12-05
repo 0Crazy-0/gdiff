@@ -1,94 +1,212 @@
 # ==============================================================================
-#  gdiff Windows installer (PowerShell)
+#  gdiff installer (Windows PowerShell)
 #
 #  Usage (from any PowerShell on Windows 10/11):
 #    irm https://raw.githubusercontent.com/0Crazy-0/gdiff/main/windows-setup.ps1 | iex
 #
-#  - Downloads the PowerShell port (powershell/gdiff.ps1) and the default rule
-#    straight from this repository.
-#  - Installs into ~\.gdiff and adds it to the user PATH.
-#  - Idempotent: re-running it updates gdiff. Your custom rule file
-#    (%APPDATA%\gdiff\rule.txt) is never overwritten.
+#  Installs gdiff-cli from PyPI as an isolated tool, using the first of these
+#  that is available:
+#    1. uv
+#    2. pipx
+#    3. uv, installed on the fly with Astral's official installer
+#
+#  Re-running this script updates gdiff. Your rule file
+#  (%APPDATA%\gdiff\rule.txt) is never touched.
+#
+#  Linux and macOS: use install.sh instead.
 # ==============================================================================
 
-$ErrorActionPreference = 'Stop'
+$Package = 'gdiff-cli'
+$UvInstallerUrl = 'https://astral.sh/uv/install.ps1'
+$UnixInstallerUrl = 'https://raw.githubusercontent.com/0Crazy-0/gdiff/main/install.sh'
 
-$RawBase = 'https://raw.githubusercontent.com/0Crazy-0/gdiff/main'
-$InstallDir = Join-Path $env:USERPROFILE '.gdiff'
-$UserConfigDir = Join-Path $env:APPDATA 'gdiff'
-
-function Ohai { param([string]$Message) Write-Host "==> $Message" }
-
-# --- 1. Prepare install directory -------------------------------------------
-Ohai "Creating install directory: $InstallDir"
-if (-not (Test-Path $InstallDir)) {
-    New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+function Abort {
+    param(
+        [string]$Message,
+        [Parameter(ValueFromRemainingArguments = $true)][string[]]$Details = @()
+    )
+    # Thrown, not `exit`: under `irm | iex` an exit would close the user's terminal
+    throw ((@($Message) + $Details) -join "`n")
 }
 
-# --- 2. Download the script and default rule ---------------------------------
-# Both files are downloaded straight to their final destination: no temp
-# files to clean up if something fails mid-way.
-Ohai "Downloading gdiff (PowerShell script + default rule)"
-try {
-    Invoke-WebRequest -Uri "$RawBase/powershell/gdiff.ps1" -OutFile (Join-Path $InstallDir 'gdiff.ps1') -UseBasicParsing
-    Invoke-WebRequest -Uri "$RawBase/share/rule.txt" -OutFile (Join-Path $InstallDir 'rule.default.txt') -UseBasicParsing
-} catch {
-    Write-Host "Download Error!" -ForegroundColor Red
-    Write-Host $_.Exception.Message -ForegroundColor Red
-    exit 1
+function Ohai {
+    param([string]$Message)
+    Write-Host "==> $Message"
 }
 
-# Ensure LF line endings (PowerShell handles both, but git diffs look cleaner)
-$gdiffPath = Join-Path $InstallDir 'gdiff.ps1'
-$content = Get-Content $gdiffPath -Raw
-[System.IO.File]::WriteAllText($gdiffPath, $content.Replace("`r`n", "`n"))
+function Warn {
+    param([string]$Message)
+    Write-Host "Warning: $Message" -ForegroundColor Yellow
+}
 
-# --- 3. Install the default rule (never overwrite user config) ---------------
-$defaultRulePath = Join-Path $InstallDir 'rule.default.txt'
-$userRulePath = Join-Path $UserConfigDir 'rule.txt'
+function Test-Command {
+    param([string]$Name)
+    return [bool](Get-Command $Name -ErrorAction SilentlyContinue)
+}
 
-if (Test-Path $userRulePath) {
-    Ohai "Existing user rule found at $userRulePath (left untouched)"
-} else {
-    Ohai "Installing default rule to $userRulePath"
-    if (-not (Test-Path $UserConfigDir)) {
-        New-Item -ItemType Directory -Path $UserConfigDir -Force | Out-Null
+function Test-Windows {
+    # $IsWindows only exists in PowerShell 6+, and Windows PowerShell 5.1 only runs on Windows
+    return ($PSVersionTable.PSVersion.Major -lt 6) -or $IsWindows
+}
+
+# PATH as a NEW terminal will see it (this process may have been extended)
+function Get-PersistedPath {
+    $user = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    return "$user;$machine"
+}
+
+function Test-OnPath {
+    param([string]$Dir, [string]$PathValue)
+    $target = $Dir.TrimEnd('\')
+    foreach ($entry in ($PathValue -split ';')) {
+        if ($entry.TrimEnd('\') -eq $target) {
+            return $true
+        }
     }
-    Copy-Item $defaultRulePath $userRulePath
+    return $false
 }
 
-# --- 4. Add install dir to the user PATH if missing --------------------------
-$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-if ($userPath -notlike "*$InstallDir*") {
-    Ohai "Adding $InstallDir to your user PATH"
-    [Environment]::SetEnvironmentVariable('Path', "$userPath;$InstallDir", 'User')
-    $env:Path = "$env:Path;$InstallDir"
-} else {
-    Ohai "$InstallDir is already on your PATH"
+function Get-DefaultBinDir {
+    if ($env:XDG_BIN_HOME) {
+        return $env:XDG_BIN_HOME
+    }
+    return Join-Path $env:USERPROFILE '.local\bin'
 }
 
-# --- 5. Shim: bare `gdiff` command -------------------------------------------
-#    A tiny wrapper so `gdiff` works without typing `gdiff.ps1` and without
-#    ExecutionPolicy issues (dot-sourcing a local script is always allowed).
-#    Recreated on every install, so switching between Windows PowerShell and
-#    pwsh (PowerShell 7+) is picked up automatically on re-runs.
-$shimPath = Join-Path $InstallDir 'gdiff.cmd'
-$psHost = if (Get-Command pwsh -ErrorAction SilentlyContinue) { 'pwsh' } else { 'powershell' }
-Ohai "Creating gdiff.cmd shim (using $psHost)"
-$shim = @"
-@echo off
-$psHost -NoProfile -ExecutionPolicy Bypass -File "%~dp0gdiff.ps1" %*
-"@
-Set-Content -Path $shimPath -Value $shim -Encoding ASCII
+function Install-Uv {
+    $tmpDir = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
+    New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
+    try {
+        $installer = Join-Path $tmpDir 'uv-install.ps1'
 
-Write-Host ""
-Ohai "gdiff installed successfully!"
-Write-Host ""
-Write-Host "Open a NEW terminal and run:" -ForegroundColor White
-Write-Host "  gdiff --help"
-Write-Host ""
-Write-Host "To restore the default rule at any time:" -ForegroundColor White
-Write-Host "  gdiff --restore-rule"
-Write-Host ""
-Write-Host "Note: re-running this installer updates gdiff without touching your" -ForegroundColor DarkGray
-Write-Host "custom rules at $userRulePath" -ForegroundColor DarkGray
+        Ohai "Installing uv with its official installer ($UvInstallerUrl)"
+        try {
+            Invoke-WebRequest -Uri $UvInstallerUrl -OutFile $installer -UseBasicParsing
+        } catch {
+            Abort 'could not download the uv installer.' $_.Exception.Message
+        }
+
+        $psHost = (Get-Process -Id $PID).Path
+        & $psHost -NoProfile -ExecutionPolicy Bypass -File $installer
+        if ($LASTEXITCODE -ne 0) {
+            Abort 'the uv installer failed.'
+        }
+    } finally {
+        Remove-Item -Recurse -Force $tmpDir -ErrorAction SilentlyContinue
+    }
+
+    # The uv installer updates your user PATH, but that does not reach this process
+    $env:Path = "$(Get-DefaultBinDir);$env:Path;$(Get-PersistedPath)"
+    if (-not (Test-Command 'uv')) {
+        Abort 'uv was installed but it is not on PATH.' 'Open a new terminal and re-run this script.'
+    }
+}
+
+function Install-WithUv {
+    Ohai "Installing $Package with uv"
+    # --reinstall also makes a re-run pick up the latest release
+    & uv tool install --reinstall --no-build $Package
+    if ($LASTEXITCODE -ne 0) {
+        Abort "uv could not install $Package."
+    }
+
+    $binDir = $null
+    try {
+        $binDir = (& uv tool dir --bin 2>$null | Out-String).Trim()
+    } catch {
+        $binDir = $null
+    }
+    if ($LASTEXITCODE -ne 0 -or -not $binDir) {
+        $binDir = Get-DefaultBinDir
+    }
+
+    $script:BinDir = $binDir
+    $script:PathHint = 'uv tool update-shell'
+}
+
+function Install-WithPipx {
+    Ohai "Installing $Package with pipx"
+    # One single argument, so PowerShell cannot split or reinterpret it
+    $pipArgs = '--pip-args=--only-binary=:all:'
+    & pipx install --force $pipArgs $Package
+    if ($LASTEXITCODE -ne 0) {
+        Abort "pipx could not install $Package." `
+            'gdiff needs Python 3.10 or newer. If yours is older, install uv and re-run this script.'
+    }
+
+    if ($env:PIPX_BIN_DIR) {
+        $script:BinDir = $env:PIPX_BIN_DIR
+    } else {
+        $script:BinDir = Join-Path $env:USERPROFILE '.local\bin'
+    }
+    $script:PathHint = 'pipx ensurepath'
+}
+
+function Confirm-Install {
+    if (-not (Test-OnPath $script:BinDir (Get-PersistedPath))) {
+        Write-Host ''
+        Warn "$($script:BinDir) is not on your PATH."
+        Write-Host 'Open a new terminal. If "gdiff" is still not found, run:'
+        Write-Host "  $($script:PathHint)"
+    }
+
+    $found = Get-Command gdiff -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    $expected = Join-Path $script:BinDir 'gdiff.exe'
+    if ($found -and $found.Source -ne $expected) {
+        Write-Host ''
+        Warn "another gdiff at $($found.Source) takes precedence over the one just installed ($expected)."
+        if ($found.Source.StartsWith($script:LegacyDir, [StringComparison]::OrdinalIgnoreCase)) {
+            Write-Host 'It comes from the old installer. Remove it with:'
+            Write-Host "  Remove-Item -Recurse -Force '$($script:LegacyDir)'"
+        }
+    }
+
+    Write-Host ''
+    Ohai 'gdiff installed successfully!'
+    Write-Host 'Run "gdiff --help" to get started, or "gdiff rule init" to create an editable rule.'
+}
+
+function Main {
+    # Local to this function: it must not change the user's own session settings
+    $ErrorActionPreference = 'Stop'
+
+    if (-not (Test-Windows)) {
+        Abort 'this installer is for Windows.' `
+            'Run this in your terminal instead:' `
+            "  curl -fsSL $UnixInstallerUrl | sh"
+    }
+
+    $script:LegacyDir = Join-Path $env:USERPROFILE '.gdiff'
+
+    # Older Windows PowerShell does not enable TLS 1.2 by default
+    [Net.ServicePointManager]::SecurityProtocol =
+        [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+    if (Test-Command 'uv') {
+        $installer = 'uv'
+    } elseif (Test-Command 'pipx') {
+        $installer = 'pipx'
+    } else {
+        Install-Uv
+        $installer = 'uv'
+    }
+
+    if ($installer -eq 'uv') {
+        Install-WithUv
+    } else {
+        Install-WithPipx
+    }
+
+    Confirm-Install
+}
+
+# Everything runs from here, so a truncated download executes nothing
+try {
+    Main
+} catch {
+    $lines = $_.Exception.Message -split "`n"
+    Write-Host "Error: $($lines[0])" -ForegroundColor Red
+    $lines | Select-Object -Skip 1 | ForEach-Object { Write-Host $_ }
+}
