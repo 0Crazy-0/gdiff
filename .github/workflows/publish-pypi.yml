@@ -1,0 +1,68 @@
+name: Publish to PyPI
+
+# Publishes gdiff-cli (sdist + wheel) to PyPI with trusted publishing, no token.
+# Runs on the same v* tags as release.yml but independently of it.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
+      # PyPI never accepts the same version twice, so check before building
+      - name: Verify version in src/gdiff/__init__.py
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          PY_VERSION=$(sed -nE 's/^__version__[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' src/gdiff/__init__.py)
+          if [ "$PY_VERSION" != "$VERSION" ]; then
+            echo "::error::src/gdiff/__init__.py has version '$PY_VERSION', expected '$VERSION'."
+            echo "   Update '__version__' before tagging."
+            exit 1
+          fi
+          echo "OK: src/gdiff/__init__.py contains $VERSION"
+
+      - name: Install dependencies
+        run: uv sync --locked --no-build
+
+      - name: Run test suite
+        run: uv run --locked --no-build pytest
+
+      - name: Build sdist and wheel
+        run: uv build
+
+      - name: Upload distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/gdiff-cli/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
+      - name: Publish to PyPI
+        run: uv publish --trusted-publishing always
