@@ -60,7 +60,7 @@ Most AI commit assistants are overly complicated. They demand:
 
 | OS / Distro | Package Manager | Install Command | Update Command |
 | :--- | :--- | :--- | :--- |
-| <a id="windows-installation"></a>**Windows** (PowerShell / Git Bash) | Universal script | `irm https://raw.githubusercontent.com/0Crazy-0/gdiff/main/windows-setup.ps1 \| iex` <br> or from **Git Bash / MSYS2 / WSL**: `curl -fsSL https://raw.githubusercontent.com/0Crazy-0/gdiff/main/install.sh \| sh` | re-run the same command |
+| <a id="windows-installation"></a>**Windows** (PowerShell / Git Bash / MSYS2) | Universal script | Run in **PowerShell** (also for **Git Bash / MSYS2** users): `irm https://raw.githubusercontent.com/0Crazy-0/gdiff/main/windows-setup.ps1 \| iex` <br> or from **WSL**: `curl -fsSL https://raw.githubusercontent.com/0Crazy-0/gdiff/main/install.sh \| sh` | re-run the same command |
 | <a id="debian"></a>**Debian / Ubuntu** | APT | `curl -fsSL https://raw.githubusercontent.com/0Crazy-0/gdiff/main/debian-setup.sh \| sudo bash` | `sudo apt update && sudo apt install gdiff` |
 | <a id="fedora"></a>**Fedora** | COPR (DNF) | `sudo dnf copr enable crazy/gdiff && sudo dnf install gdiff` | `sudo dnf upgrade gdiff` |
 | <a id="arch"></a>**Arch Linux** | AUR | `yay -S gdiff` <br> `paru -S gdiff` | `yay -S gdiff` <br> `paru -S gdiff` <br> (or simply `yay` / `paru`) |
