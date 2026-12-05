@@ -2,14 +2,21 @@ Source: gdiff
 Section: utils
 Priority: optional
 Maintainer: crazy <0crazy.dev@gmail.com>
-Build-Depends: debhelper (>= 13)
-Standards-Version: 4.5.0
+Build-Depends:
+ debhelper-compat (= 13),
+ dh-python,
+ pybuild-plugin-pyproject,
+ python3-all,
+ python3-setuptools,
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
 Homepage: https://github.com/0Crazy-0/gdiff
 
 Package: gdiff
 Architecture: all
-Depends: ${misc:Depends}, git, bash
+Depends: ${python3:Depends}, ${misc:Depends}, git
+Recommends: wl-clipboard | xclip | xsel
 Description: CLI tool to copy git diff and rule to clipboard
- gdiff is a command-line tool that gathers the staged git diff, appends a
+ gdiff is a command-line tool that gathers a git diff, appends a
  specified instructions/rule file, and copies the combined output to your
  clipboard.

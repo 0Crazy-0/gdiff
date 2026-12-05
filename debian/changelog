@@ -1,3 +1,10 @@
+gdiff (2.0.0-1) unstable; urgency=low
+
+  * Rewrite gdiff in Python and ship it as a regular Python package.
+  * Remove the bash and PowerShell scripts.
+  
+ -- crazy <0crazy.dev@gmail.com>  Fri, 4 Dec 2026 12:00:00 -0500
+
 gdiff (1.3.0-1) unstable; urgency=low
 
   * Add --commit / -c option to diff existing commits by position, hash or ref.
