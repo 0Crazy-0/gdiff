@@ -3,14 +3,14 @@ name: Release
 # Automatically publishes to the 3 distros:
 #   - Debian/Ubuntu : self-hosted apt repository on GitHub Pages (GPG-signed indices)
 #   - Fedora        : COPR (build from SRPM)
-#   - Arch Linux    : AUR (pkgver bump + push to the AUR repo)
+#   - Arch Linux    : AUR (copy pkg/PKGBUILD + push to the AUR repo)
 on:
   push:
     tags:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   validate:
@@ -18,7 +18,9 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Extract version from tag
         id: version
@@ -27,14 +29,27 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Tag version: $VERSION"
 
+      - name: Verify version in src/gdiff/__init__.py
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          PY_VERSION=$(sed -nE 's/^__version__[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' src/gdiff/__init__.py)
+          if [ "$PY_VERSION" != "$VERSION" ]; then
+            echo "::error::src/gdiff/__init__.py has version '$PY_VERSION', expected '$VERSION'."
+            echo "   Update '__version__' before tagging."
+            exit 1
+          fi
+          echo "OK: src/gdiff/__init__.py contains $VERSION"
+
       - name: Verify version in debian/changelog
         run: |
           VERSION="${{ steps.version.outputs.version }}"
           CHANGELOG_VERSION=$(head -1 debian/changelog | sed -E 's/^gdiff \(([^)]+)\).*/\1/' | sed -E 's/-[0-9]+$//')
           if [ "$CHANGELOG_VERSION" != "$VERSION" ]; then
-            echo "Version mismatch: changelog has $CHANGELOG_VERSION, tag says $VERSION"
+            echo "::error::debian/changelog has version '$CHANGELOG_VERSION', expected '$VERSION'."
             exit 1
           fi
+          echo "OK: debian/changelog contains $VERSION"
+
       - name: Verify version in pkg/gdiff.spec
         run: |
           VERSION="${{ steps.version.outputs.version }}"
@@ -57,23 +72,22 @@ jobs:
           fi
           echo "OK: pkg/PKGBUILD contains $VERSION"
 
-
   # Run the automated test suite before publishing anything
 
   tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Install test dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fish
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
+      - name: Install dependencies
+        run: uv sync --locked --no-build
 
       - name: Run test suite
-        run: |
-          fish --version
-          ./tests/run_tests.sh
+        run: uv run --locked --no-build pytest
 
   # Build the .deb + GitHub Release + GPG-signed apt repository on GitHub Pages
 
@@ -84,27 +98,41 @@ jobs:
       queue: max
     needs: [validate, tests]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       VERSION: ${{ needs.validate.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential debhelper devscripts fakeroot apt-utils
-
+      # Built in Debian trixie: pyproject.toml needs setuptools>=77 and the
+      # ubuntu-latest runner ships an older python3-setuptools.
       - name: Build .deb
         run: |
-          dpkg-buildpackage -us -uc -b
-          DEB="$(ls ../*.deb | head -n1)"
+          mkdir -p dist-deb
+          docker run --rm \
+            -v "$PWD":/src:ro \
+            -v "$PWD/dist-deb":/out \
+            debian:trixie bash -euxc '
+              apt-get update
+              apt-get install -y --no-install-recommends \
+                build-essential debhelper dh-python fakeroot \
+                pybuild-plugin-pyproject python3-all python3-setuptools
+              mkdir /work
+              cp -a /src /work/gdiff
+              cd /work/gdiff
+              dpkg-buildpackage -us -uc -b
+              cp /work/*.deb /out/
+            '
+          DEB="$(ls dist-deb/*.deb | head -n1)"
           cp "$DEB" .
           echo "DEB_FILE=$(basename "$DEB")" >> "$GITHUB_ENV"
           echo "Built: $(basename "$DEB")"
 
       - name: Upload .deb artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ env.DEB_FILE }}
           path: ${{ env.DEB_FILE }}
@@ -208,7 +236,7 @@ jobs:
   copr:
     needs: [validate, tests]
     runs-on: ubuntu-latest
-    container: fedora:latest
+    container: fedora:45
     env:
       VERSION: ${{ needs.validate.outputs.version }}
     steps:
@@ -216,7 +244,9 @@ jobs:
         run: |
           dnf install -y --nodocs rpm-build rpmdevtools copr-cli git findutils nodejs
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Configure copr-cli
         run: |
@@ -239,7 +269,7 @@ jobs:
                           -r fedora-rawhide-aarch64 \
             crazy/gdiff ~/rpmbuild/SRPMS/*.src.rpm
 
-  # Arch Linux: bump pkgver and push to the AUR
+  # Arch Linux: copy pkg/PKGBUILD and push to the AUR
 
   aur:
     needs: [validate, tests]
@@ -252,7 +282,9 @@ jobs:
         run: |
           pacman -Syu --noconfirm git openssh pacman-contrib nodejs
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up AUR SSH key
         env:
@@ -277,8 +309,10 @@ jobs:
           git clone ssh://aur@aur.archlinux.org/gdiff.git aur-repo
           cd aur-repo
 
-          # Bump pkgver (the source uses the tag, sha256sums is SKIP)
-          sed -i "s/^pkgver=.*/pkgver=$VERSION/" PKGBUILD
+          # The repo's PKGBUILD is the source of truth (the validate job already
+          # checked that its pkgver matches the tag), so makedepends and build()
+          # changes reach the AUR too, not only the version bump.
+          cp ../pkg/PKGBUILD PKGBUILD
 
           # Regenerate .SRCINFO (makepkg refuses to run as root)
           useradd -m builder 2>/dev/null || true
