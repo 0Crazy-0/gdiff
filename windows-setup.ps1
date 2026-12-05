@@ -219,4 +219,5 @@ try {
     $lines = $_.Exception.Message -split "`n"
     Show-Error $lines[0]
     $lines | Select-Object -Skip 1 | ForEach-Object { Show-Line $_ }
+    throw
 }
