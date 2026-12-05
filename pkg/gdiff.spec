@@ -1,40 +1,50 @@
 Name:           gdiff
-Version:        1.3.0
+Version:        2.0.0
 Release:        1%{?dist}
-Summary:        CLI tool to copy git staged diffs and a rule file to the clipboard
+Summary:        CLI tool to copy git diffs and a rule file to the clipboard
 
 License:        MIT
 URL:            https://github.com/0Crazy-0/gdiff
 Source0:        %{url}/archive/refs/tags/v%{version}.tar.gz
 
 BuildArch:      noarch
-Requires:       bash
-Requires:       git
+BuildRequires:  python3-devel
+BuildRequires:  pyproject-rpm-macros
+Requires:       git-core
 Recommends:     wl-clipboard
 
 %description
 gdiff is an ultra-lightweight, 100% local, and free CLI tool that gathers
-the staged git diff, appends a customizable instructions/rule file, and
-copies the combined output to your system clipboard, so you can paste it
-into any LLM chat UI to get a perfect conventional commit message.
+a git diff (staged changes or an existing commit), appends a customizable
+instructions/rule file, and copies the combined output to your system
+clipboard, so you can paste it into any LLM chat UI to get a perfect
+conventional commit message.
 
 %prep
 %autosetup
 
+%generate_buildrequires
+%pyproject_buildrequires
+
 %build
-# Nothing to build: gdiff is a pure shell script
+%pyproject_wheel
 
 %install
-install -Dm755 bash/gdiff     %{buildroot}%{_bindir}/gdiff
-install -Dm644 share/rule.txt %{buildroot}%{_datadir}/gdiff/rule.txt
+%pyproject_install
+%pyproject_save_files -l gdiff
 
-%files
-%license LICENSE
+%check
+%pyproject_check_import
+
+%files -f %{pyproject_files}
 %doc README.md
 %{_bindir}/gdiff
-%{_datadir}/gdiff/
 
 %changelog
+* Fri Dec 04 2026 crazy <0crazy.dev@gmail.com> - 2.0.0-1
+- Rewrite gdiff in Python and ship it as a regular Python package
+- Remove the bash and PowerShell scripts
+
 * Sat Nov 7 2026 crazy <0crazy.dev@gmail.com> - 1.3.0-1
 - Add --commit / -c option to diff existing commits by position, hash or ref
 - Add --message / -m and --info options to print commit messages
