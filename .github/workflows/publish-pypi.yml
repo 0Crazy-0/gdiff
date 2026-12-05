@@ -3,6 +3,7 @@ name: Publish to PyPI
 # Publishes gdiff-cli (sdist + wheel) to PyPI with trusted publishing, no token.
 # Runs on the same v* tags as release.yml but independently of it.
 on:
+  workflow_dispatch:
   push:
     tags:
       - "v*"
@@ -64,5 +65,17 @@ jobs:
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
+      - name: Check if this version is already on PyPI
+        id: pypi
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if curl -fsS "https://pypi.org/pypi/gdiff-cli/${VERSION}/json" > /dev/null; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "gdiff-cli $VERSION is already on PyPI, skipping publish."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Publish to PyPI
+        if: steps.pypi.outputs.exists != 'true'
         run: uv publish --trusted-publishing always
