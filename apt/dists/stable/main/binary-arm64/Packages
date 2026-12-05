@@ -18,3 +18,24 @@ Description: CLI tool to copy git diff and rule to clipboard
  specified instructions/rule file, and copies the combined output to your
  clipboard.
 
+Package: gdiff
+Architecture: all
+Version: 2.0.0-1
+Priority: optional
+Section: utils
+Maintainer: crazy <0crazy.dev@gmail.com>
+Installed-Size: 66
+Depends: python3:any, git
+Recommends: wl-clipboard | xclip | xsel
+Filename: pool/main/g/gdiff/gdiff_2.0.0-1_all.deb
+Size: 15752
+MD5sum: 703063e5d0caf406fdff1719fe761442
+SHA1: add66717f3836196d5ed683ea1665bf6f9a6df60
+SHA256: 0ecbb6258607a6c6ae6312c3ca5ff3a2318be6a5e285dba58e63345059261dd8
+SHA512: 35255f0560be804f0a194a44fd64fabb2d044df7c444aba7293185d5c80a6a2e8d672cbef9b8849aeece9a5884bbec659541a6a92581e4968100d490c68623f8
+Homepage: https://github.com/0Crazy-0/gdiff
+Description: CLI tool to copy git diff and rule to clipboard
+ gdiff is a command-line tool that gathers a git diff, appends a
+ specified instructions/rule file, and copies the combined output to your
+ clipboard.
+
