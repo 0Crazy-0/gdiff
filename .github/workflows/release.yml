@@ -270,9 +270,6 @@ jobs:
       - name: Submit to COPR
         run: |
           copr-cli build \
-            -r epel-10-aarch64 -r epel-10-x86_64 \
-            -r epel-9-aarch64 -r epel-9-x86_64 \
-            -r epel-8-x86_64 \
             -r fedora-43-aarch64 -r fedora-43-x86_64 \
             -r fedora-44-aarch64 -r fedora-44-x86_64 \
             -r fedora-45-aarch64 -r fedora-45-x86_64 \
