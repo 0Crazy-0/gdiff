@@ -70,6 +70,10 @@ def test_project_name_returns_parent_name_with_hash_for_dot_git_dir(
     [
         (b"/repos/my-project.git\n", "my-project.git"),
         (b"/repos/my-project/.GIT\n", ".GIT"),  # case-sensitive match against ".git"
+        (b"/repos/my-repo \n", "my-repo "),
+        (b"/repos/my-repo\t\n", "my-repo\t"),
+        (b"/repos/my-repo\r\n", "my-repo\r"),
+        (b"/repos/my-repo\n\n", "my-repo\n"),
     ],
 )
 def test_project_name_returns_dir_name_with_hash_when_not_dot_git(
@@ -77,7 +81,28 @@ def test_project_name_returns_dir_name_with_hash_when_not_dot_git(
 ) -> None:
     fake_git_bytes.reply(0, out)
 
-    assert git.project_name() == _expected_id(out.strip(), expected_name)
+    assert git.project_name() == _expected_id(out.removesuffix(b"\n"), expected_name)
+
+
+@pytest.mark.parametrize(
+    "trailing_ws_out",
+    [
+        b"/repos/my-repo \n",
+        b"/repos/my-repo\t\n",
+        b"/repos/my-repo\r\n",
+        b"/repos/my-repo\n\n",
+    ],
+)
+def test_project_name_distinguishes_trailing_whitespace_from_trimmed_path(
+    fake_git_bytes: _FakeGitBytes, trailing_ws_out: bytes
+) -> None:
+    fake_git_bytes.reply(0, trailing_ws_out)
+    with_ws = git.project_name()
+
+    fake_git_bytes.reply(0, b"/repos/my-repo\n")
+    trimmed = git.project_name()
+
+    assert with_ws != trimmed
 
 
 @pytest.mark.parametrize("code", [1, 128])
