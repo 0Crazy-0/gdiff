@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from gdiff import __version__, cli, ui
-from gdiff.commands import generate, message, rule
+from gdiff.commands import generate, message, project, rule
 from gdiff.errors import GdiffError
 
 STDOUT_FD = 7
@@ -175,6 +175,7 @@ def test_main_help_text() -> None:
         "",
         "COMMANDS",
         f"  message   {message.SUMMARY}",
+        f"  project   {project.SUMMARY}",
         f"  rule      {rule.SUMMARY}",
         "",
         "FLAGS",
