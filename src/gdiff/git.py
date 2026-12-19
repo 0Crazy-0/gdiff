@@ -1,3 +1,5 @@
+import hashlib
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -14,15 +16,19 @@ def ensure_repo() -> None:
 
 
 def project_name() -> str | None:
-    """Return the main repository directory name (worktree-aware), or None outside git."""
+    """Return a worktree-aware project ID (<name>-<hash>), or None outside git."""
     code, out = _run("rev-parse", "--path-format=absolute", "--git-common-dir")
     if code != 0:
         return None
     raw = out.strip()
     if not raw:
         return None
-    common_dir = Path(raw)
-    return common_dir.parent.name if common_dir.name == ".git" else common_dir.name
+    common_dir = Path(raw).resolve()
+    name = common_dir.parent.name if common_dir.name == ".git" else common_dir.name
+    if not name:
+        return None
+    digest = hashlib.sha256(os.path.normcase(str(common_dir)).encode("utf-8")).hexdigest()[:8]
+    return f"{name}-{digest}"
 
 
 def has_staged() -> bool:

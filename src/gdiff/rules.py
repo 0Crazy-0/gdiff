@@ -2,6 +2,7 @@
 
 import errno
 import os
+import re
 import shutil
 import stat
 import sys
@@ -16,6 +17,8 @@ from gdiff.errors import GdiffError
 ALLOWED_SUFFIXES = (".txt",)
 RULE_FILENAME = "rule.txt"
 PROJECTS_DIRNAME = "projects"
+
+_PROJECT_SUFFIX_RE = re.compile(r"^(.+)-([0-9a-f]{8})$")
 
 _SUPPORTS_DIR_FD = (
     hasattr(os, "O_DIRECTORY")
@@ -204,6 +207,25 @@ def open_project_rule(name: str) -> Iterator[ProjectTarget | None]:
         _close_fd(file_fd)
         _close_fd(dir_fd)
         _close_fd(parent_fd)
+
+
+def project_display_name(project_id: str) -> str:
+    """Return the readable repository name from a project ID, stripping its 8-hex hash suffix."""
+    match = _PROJECT_SUFFIX_RE.match(project_id)
+    return match.group(1) if match else project_id
+
+
+def find_projects(name_or_id: str) -> list[str]:
+    """Find matching project IDs: exact ID match first, otherwise match by display name."""
+    if not _is_valid_project_name(name_or_id):
+        return []
+    if existing_project_dir(name_or_id) is not None:
+        return [name_or_id]
+    return [
+        project_id
+        for project_id in list_projects()
+        if project_display_name(project_id) == name_or_id
+    ]
 
 
 def list_projects() -> list[str]:
