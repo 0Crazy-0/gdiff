@@ -1190,6 +1190,74 @@ def test_write_project_rule_by_fd_opens_dir_with_odirectory(
     assert seen_replace == [("tmp-name", rules.RULE_FILENAME, 10, 10)]
 
 
+@pytest.mark.parametrize("err", [errno.EPERM, errno.EOPNOTSUPP, errno.ENOSYS, errno.EINVAL])
+def test_write_project_rule_by_fd_falls_back_when_hard_links_unsupported(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, err: int
+) -> None:
+    target = tmp_path / rules.RULE_FILENAME
+    monkeypatch.setattr(
+        rules.os,
+        "link",
+        lambda *a, **k: (_ for _ in ()).throw(OSError(err, os.strerror(err))),
+    )
+
+    result = rules._write_project_rule_by_fd(target, b"fresh rule", overwrite=False)
+
+    assert result == target
+    assert target.read_bytes() == b"fresh rule"
+    assert [p.name for p in tmp_path.iterdir()] == [rules.RULE_FILENAME]
+
+    with pytest.raises(FileExistsError):
+        rules._write_project_rule_by_fd(target, b"other", overwrite=False)
+
+    assert target.read_bytes() == b"fresh rule"
+    assert [p.name for p in tmp_path.iterdir()] == [rules.RULE_FILENAME]
+
+
+def test_write_project_rule_by_fd_passes_dir_fd_and_content_to_fallback(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    target = tmp_path / rules.RULE_FILENAME
+    calls: list[tuple[int, bytes]] = []
+    monkeypatch.setattr(rules.os, "open", lambda path, flags: 10)
+    monkeypatch.setattr(rules, "_write_temp_rule_fd", lambda dir_fd, content: "tmp-name")
+    monkeypatch.setattr(
+        rules.os,
+        "link",
+        lambda *a, **k: (_ for _ in ()).throw(OSError(errno.EPERM, os.strerror(errno.EPERM))),
+    )
+    monkeypatch.setattr(
+        rules, "_write_rule_exclusive_fd", lambda dir_fd, content: calls.append((dir_fd, content))
+    )
+    monkeypatch.setattr(rules, "_unlink_quietly", lambda path, *, dir_fd=None: None)
+    monkeypatch.setattr(rules, "_close_fd", lambda fd: None)
+
+    assert rules._write_project_rule_by_fd(target, b"data", overwrite=False) == target
+    assert calls == [(10, b"data")]
+
+
+def test_write_project_rule_by_fd_does_not_fall_back_on_unrelated_link_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    target = tmp_path / rules.RULE_FILENAME
+    monkeypatch.setattr(
+        rules.os,
+        "link",
+        lambda *a, **k: (_ for _ in ()).throw(OSError(errno.EIO, "link boom")),
+    )
+    monkeypatch.setattr(
+        rules,
+        "_write_rule_exclusive_fd",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not fall back")),
+    )
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules._write_project_rule_by_fd(target, b"fresh rule", overwrite=False)
+
+    assert "link boom" in str(excinfo.value)
+    assert list(tmp_path.iterdir()) == []
+
+
 # _write_project_rule_by_path
 
 
@@ -1283,6 +1351,72 @@ def test_write_project_rule_by_path_does_not_unlink_after_replace(
 
     assert rules._write_project_rule_by_path(target, b"data", overwrite=True) == target
     assert unlinked == []
+
+
+@pytest.mark.parametrize("err", [errno.EPERM, errno.EOPNOTSUPP, errno.ENOSYS, errno.EINVAL])
+def test_write_project_rule_by_path_falls_back_when_hard_links_unsupported(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, err: int
+) -> None:
+    target = tmp_path / rules.RULE_FILENAME
+    monkeypatch.setattr(
+        rules.os,
+        "link",
+        lambda *a, **k: (_ for _ in ()).throw(OSError(err, os.strerror(err))),
+    )
+
+    result = rules._write_project_rule_by_path(target, b"fresh rule", overwrite=False)
+
+    assert result == target
+    assert target.read_bytes() == b"fresh rule"
+    assert [p.name for p in tmp_path.iterdir()] == [rules.RULE_FILENAME]
+
+    with pytest.raises(FileExistsError):
+        rules._write_project_rule_by_path(target, b"other", overwrite=False)
+
+    assert target.read_bytes() == b"fresh rule"
+    assert [p.name for p in tmp_path.iterdir()] == [rules.RULE_FILENAME]
+
+
+def test_write_project_rule_by_path_passes_target_and_content_to_fallback(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    target = tmp_path / rules.RULE_FILENAME
+    calls: list[tuple[Path, bytes]] = []
+    monkeypatch.setattr(rules, "_write_temp_rule_path", lambda directory, content: tmp_path / "t")
+    monkeypatch.setattr(
+        rules.os,
+        "link",
+        lambda *a, **k: (_ for _ in ()).throw(OSError(errno.EPERM, os.strerror(errno.EPERM))),
+    )
+    monkeypatch.setattr(
+        rules, "_write_rule_exclusive_path", lambda path, content: calls.append((path, content))
+    )
+    monkeypatch.setattr(rules, "_unlink_quietly", lambda path: None)
+
+    assert rules._write_project_rule_by_path(target, b"data", overwrite=False) == target
+    assert calls == [(target, b"data")]
+
+
+def test_write_project_rule_by_path_does_not_fall_back_on_unrelated_link_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    target = tmp_path / rules.RULE_FILENAME
+    monkeypatch.setattr(
+        rules.os,
+        "link",
+        lambda *a, **k: (_ for _ in ()).throw(OSError(errno.EIO, "link boom")),
+    )
+    monkeypatch.setattr(
+        rules,
+        "_write_rule_exclusive_path",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not fall back")),
+    )
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules._write_project_rule_by_path(target, b"fresh rule", overwrite=False)
+
+    assert "link boom" in str(excinfo.value)
+    assert list(tmp_path.iterdir()) == []
 
 
 # remove_project
@@ -3026,6 +3160,144 @@ def test_write_temp_rule_path_cleans_up_respecting_closed_state(
 
     assert closed == []
     assert unlinked == [tmp_path / "tmp-rule"]
+
+
+# _write_rule_exclusive_fd
+
+
+def test_write_rule_exclusive_fd_sets_flags_default_mode_and_binary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, int, int, int]] = []
+    written: list[tuple[int, bytes]] = []
+    synced: list[int] = []
+    closed: list[int] = []
+    monkeypatch.setattr(rules.os, "O_BINARY", 0x8000, raising=False)
+    monkeypatch.setattr(
+        rules.os,
+        "open",
+        lambda name, flags, mode, *, dir_fd: calls.append((name, flags, mode, dir_fd)) or 42,
+    )
+    monkeypatch.setattr(rules, "_write_all", lambda fd, data: written.append((fd, data)))
+    monkeypatch.setattr(rules.os, "fsync", synced.append)
+    monkeypatch.setattr(rules.os, "close", closed.append)
+
+    rules._write_rule_exclusive_fd(7, b"data")
+    assert calls == [
+        (
+            rules.RULE_FILENAME,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | 0x8000,
+            0o666,
+            7,
+        )
+    ]
+    assert written == [(42, b"data")]
+    assert synced == [42]
+    assert closed == [42]
+
+
+def test_write_rule_exclusive_fd_cleans_up_respecting_closed_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    closed: list[int | None] = []
+    unlinked: list[tuple[str | Path, int | None]] = []
+    monkeypatch.setattr(rules.os, "open", lambda *a, **k: 42)
+    monkeypatch.setattr(rules, "_close_fd", closed.append)
+    monkeypatch.setattr(
+        rules, "_unlink_quietly", lambda path, *, dir_fd=None: unlinked.append((path, dir_fd))
+    )
+    monkeypatch.setattr(rules.os, "fsync", lambda fd: None)
+    monkeypatch.setattr(
+        rules, "_write_all", lambda fd, data: (_ for _ in ()).throw(OSError("write failed"))
+    )
+
+    with pytest.raises(OSError, match="write failed"):
+        rules._write_rule_exclusive_fd(7, b"data")
+
+    assert closed == [42]
+    assert unlinked == [(rules.RULE_FILENAME, 7)]
+
+    closed.clear()
+    unlinked.clear()
+    monkeypatch.setattr(rules, "_write_all", lambda fd, data: None)
+    monkeypatch.setattr(
+        rules.os, "close", lambda fd: (_ for _ in ()).throw(OSError("close failed"))
+    )
+
+    with pytest.raises(OSError, match="close failed"):
+        rules._write_rule_exclusive_fd(7, b"data")
+
+    assert closed == []
+    assert unlinked == [(rules.RULE_FILENAME, 7)]
+
+
+# _write_rule_exclusive_path
+
+
+def test_write_rule_exclusive_path_sets_flags_default_mode_and_binary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    target = tmp_path / rules.RULE_FILENAME
+    calls: list[tuple[Path, int, int]] = []
+    written: list[tuple[int, bytes]] = []
+    synced: list[int] = []
+    closed: list[int] = []
+    monkeypatch.setattr(rules.os, "O_NOFOLLOW", 0x20000, raising=False)
+    monkeypatch.setattr(rules.os, "O_BINARY", 0x8000, raising=False)
+    monkeypatch.setattr(
+        rules.os,
+        "open",
+        lambda path, flags, mode: calls.append((path, flags, mode)) or 42,
+    )
+    monkeypatch.setattr(rules, "_write_all", lambda fd, data: written.append((fd, data)))
+    monkeypatch.setattr(rules.os, "fsync", synced.append)
+    monkeypatch.setattr(rules.os, "close", closed.append)
+
+    rules._write_rule_exclusive_path(target, b"data")
+    assert calls == [
+        (
+            target,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | 0x20000 | 0x8000,
+            0o666,
+        )
+    ]
+    assert written == [(42, b"data")]
+    assert synced == [42]
+    assert closed == [42]
+
+
+def test_write_rule_exclusive_path_cleans_up_respecting_closed_state(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    target = tmp_path / rules.RULE_FILENAME
+    closed: list[int | None] = []
+    unlinked: list[Path] = []
+    monkeypatch.setattr(rules.os, "open", lambda *a, **k: 42)
+    monkeypatch.setattr(rules, "_close_fd", closed.append)
+    monkeypatch.setattr(rules, "_unlink_quietly", unlinked.append)
+    monkeypatch.setattr(rules.os, "fsync", lambda fd: None)
+    monkeypatch.setattr(
+        rules, "_write_all", lambda fd, data: (_ for _ in ()).throw(OSError("write failed"))
+    )
+
+    with pytest.raises(OSError, match="write failed"):
+        rules._write_rule_exclusive_path(target, b"data")
+
+    assert closed == [42]
+    assert unlinked == [target]
+
+    closed.clear()
+    unlinked.clear()
+    monkeypatch.setattr(rules, "_write_all", lambda fd, data: None)
+    monkeypatch.setattr(
+        rules.os, "close", lambda fd: (_ for _ in ()).throw(OSError("close failed"))
+    )
+
+    with pytest.raises(OSError, match="close failed"):
+        rules._write_rule_exclusive_path(target, b"data")
+
+    assert closed == []
+    assert unlinked == [target]
 
 
 # _copy_default_rule
