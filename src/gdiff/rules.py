@@ -10,6 +10,7 @@ from gdiff.errors import GdiffError
 
 ALLOWED_SUFFIXES = (".txt",)
 RULE_FILENAME = "rule.txt"
+PROJECTS_DIRNAME = "projects"
 
 
 def config_dir() -> Path:
@@ -36,13 +37,48 @@ def existing_user_rule() -> Path | None:
     return candidate if candidate.is_file() else None
 
 
+def projects_dir() -> Path:
+    return config_dir() / PROJECTS_DIRNAME
+
+
+def project_rule_path(name: str) -> Path:
+    return projects_dir() / name / RULE_FILENAME
+
+
+def existing_project_dir(name: str) -> Path | None:
+    return _exact_project_entry(name)
+
+
+def existing_project_rule(name: str) -> Path | None:
+    """Return the project's rule.txt if its directory matches name exactly."""
+    entry = _exact_project_entry(name)
+    if entry is None:
+        return None
+    candidate = entry / RULE_FILENAME
+    return candidate if candidate.is_file() else None
+
+
+def list_projects() -> list[str]:
+    """Return sorted names of projects that contain a rule.txt."""
+    root = projects_dir()
+    if not root.is_dir():
+        return []
+    try:
+        entries = list(root.iterdir())
+    except OSError as exc:
+        raise GdiffError(f"Cannot read projects directory {root}: {exc}") from None
+    return sorted(
+        entry.name for entry in entries if entry.is_dir() and (entry / RULE_FILENAME).is_file()
+    )
+
+
 def default_rule_path() -> Path:
     # A real file on disk: gdiff is installed as loose files, not as a zipapp
     return Path(str(resources.files("gdiff") / "data" / RULE_FILENAME))  # pragma: no mutate
 
 
-def resolve_rule(custom: Path | None = None) -> Path:
-    """--rule file > user rule in the config dir > rule shipped with gdiff."""
+def resolve_rule(custom: Path | None = None, *, project: str | None = None) -> Path:
+    """--rule file > project rule > user rule in the config dir > rule shipped with gdiff."""
     if custom is not None:
         if custom.suffix.lower() not in ALLOWED_SUFFIXES:
             raise GdiffError(f"Rule file must have a .txt extension: {custom}")
@@ -51,6 +87,11 @@ def resolve_rule(custom: Path | None = None) -> Path:
             raise GdiffError(f"Rule file not found: {custom}")
 
         return custom
+
+    if project is not None:
+        project_rule = existing_project_rule(project)
+        if project_rule:
+            return project_rule
 
     user_rule = existing_user_rule()
     if user_rule:
@@ -86,7 +127,51 @@ def read_rule(path: Path) -> str:
 
 
 def write_user_rule(*, overwrite: bool = True) -> Path:
-    """Copy the built-in rule to the config dir.
+    """Copy the built-in rule to the config dir."""
+    return _copy_default_rule(user_rule_path(), overwrite=overwrite)
+
+
+def write_project_rule(name: str, *, overwrite: bool = True) -> Path:
+    """Copy the built-in rule to the project's config directory."""
+    if not name or "/" in name or "\\" in name or name in (".", ".."):
+        raise GdiffError(f"Invalid project name: '{name}'.")
+    return _copy_default_rule(project_rule_path(name), overwrite=overwrite)
+
+
+def remove_project(name: str) -> Path:
+    """Remove a project's config directory (exact case match)."""
+    target = existing_project_dir(name)
+    if target is None:
+        raise GdiffError(
+            f"Project '{name}' not found.",
+            hint="Run 'gdiff project list' to see existing projects.",
+        )
+    try:
+        shutil.rmtree(target)
+    except OSError as exc:
+        raise GdiffError(f"Cannot remove project directory {target}: {exc}") from None
+    return target
+
+
+def _exact_project_entry(name: str) -> Path | None:
+    """Find a project directory matching name with exact case on every OS."""
+    if not name or "/" in name or "\\" in name or name in (".", ".."):
+        return None
+    root = projects_dir()
+    if not root.is_dir():
+        return None
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return None
+    for entry in entries:
+        if entry.name == name and entry.is_dir():
+            return entry
+    return None
+
+
+def _copy_default_rule(target: Path, *, overwrite: bool = True) -> Path:
+    """Copy the built-in rule to target.
 
     With overwrite=False the target is created exclusively and
     FileExistsError is raised if it already exists.
@@ -94,7 +179,6 @@ def write_user_rule(*, overwrite: bool = True) -> Path:
     source = default_rule_path()
     if not source.is_file():
         raise GdiffError(f"Built-in rule file is missing: {source}")
-    target = user_rule_path()
 
     # Directory problems are always a GdiffError, never FileExistsError
     try:
