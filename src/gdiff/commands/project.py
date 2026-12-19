@@ -54,11 +54,14 @@ def run_create() -> None:
     try:
         target = rules.write_project_rule(name, overwrite=False)
     except FileExistsError:
-        print(
-            f"A project rule for '{name}' already exists at "
-            f"{rules.project_rule_path(name)} (left untouched)."
-        )
-        return
+        existing = rules.existing_project_rule(name)
+        if existing:
+            print(f"A project rule for '{name}' already exists at {existing} (left untouched).")
+            return
+        raise GdiffError(
+            f"Cannot create project rule for '{name}': destination {rules.project_rule_path(name)} "
+            "is blocked by an existing non-rule entry."
+        ) from None
     ui.success(f"Created project rule for '{name}' at {target}")
 
 
