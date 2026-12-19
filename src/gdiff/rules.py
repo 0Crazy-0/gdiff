@@ -3,6 +3,7 @@
 import errno
 import os
 import re
+import secrets
 import shutil
 import stat
 import sys
@@ -29,6 +30,8 @@ _SUPPORTS_DIR_FD = (
     and os.scandir in os.supports_fd
     and os.rmdir in os.supports_dir_fd
     and os.unlink in os.supports_dir_fd
+    and os.rename in os.supports_dir_fd
+    and os.link in os.supports_dir_fd
 )
 
 
@@ -302,10 +305,65 @@ def write_user_rule(*, overwrite: bool = True) -> Path:
 
 
 def write_project_rule(name: str, *, overwrite: bool = True) -> Path:
-    """Copy the built-in rule to the project's config directory."""
+    """Copy the built-in rule to the project's config directory atomically."""
     if not _is_valid_project_name(name):
         raise GdiffError(f"Invalid project name: '{name}'.")
-    return _copy_default_rule(project_rule_path(name), overwrite=overwrite)
+    target = project_rule_path(name)
+    content = _read_default_rule_bytes(target)
+    # Directory problems are always a GdiffError, never FileExistsError
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise GdiffError(f"Cannot write {target}: {exc}") from None
+
+    if _SUPPORTS_DIR_FD:
+        return _write_project_rule_by_fd(target, content, overwrite=overwrite)
+    return _write_project_rule_by_path(target, content, overwrite=overwrite)
+
+
+def _write_project_rule_by_fd(target: Path, content: bytes, *, overwrite: bool) -> Path:
+    dir_fd: int | None = None
+    tmp_name: str | None = None
+    try:
+        dir_fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+        tmp_name = _write_temp_rule_fd(dir_fd, content)
+        if overwrite:
+            os.replace(tmp_name, RULE_FILENAME, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+            tmp_name = None
+        else:
+            os.link(tmp_name, RULE_FILENAME, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+    except FileExistsError:
+        if not overwrite:
+            raise
+        raise GdiffError(f"Cannot write {target}: file already exists") from None
+    except OSError as exc:
+        raise GdiffError(f"Cannot write {target}: {exc}") from None
+    finally:
+        if tmp_name is not None and dir_fd is not None:
+            _unlink_quietly(tmp_name, dir_fd=dir_fd)
+        _close_fd(dir_fd)
+    return target
+
+
+def _write_project_rule_by_path(target: Path, content: bytes, *, overwrite: bool) -> Path:
+    tmp_path: Path | None = None
+    try:
+        tmp_path = _write_temp_rule_path(target.parent, content)
+        if overwrite:
+            os.replace(tmp_path, target)
+            tmp_path = None
+        else:
+            os.link(tmp_path, target)
+    except FileExistsError:
+        if not overwrite:
+            raise
+        raise GdiffError(f"Cannot write {target}: file already exists") from None
+    except OSError as exc:
+        raise GdiffError(f"Cannot write {target}: {exc}") from None
+    finally:
+        if tmp_path is not None:
+            _unlink_quietly(tmp_path)
+    return target
 
 
 def reset_project_rule(name: str, *, expected: ProjectTarget) -> Path:
@@ -333,41 +391,72 @@ def _reset_project_rule_by_fd(name: str, expected: ProjectTarget, content: bytes
         expected.dir_ino,
         rule=True,
     )
-    write_fd = _open_rule_for_write(name, expected)
+    current = _stat_rule_entry(name, expected)
+    mode = stat.S_IMODE(current.st_mode)
+    tmp_name: str | None = None
     try:
-        current = os.fstat(write_fd)
-        if not _matches_regular_file(current, expected) or current.st_nlink == 0:
-            raise _project_rule_changed_error(name)
-        os.lseek(write_fd, 0, os.SEEK_SET)
-        os.ftruncate(write_fd, 0)
-        _write_all(write_fd, content)
+        tmp_name = _write_temp_rule_fd(expected._dir_fd, content, mode=mode)
+        _verify_projects_root_matches(name, expected._parent_fd, rule=True)
+        _verify_dir_entry_matches(
+            name,
+            expected._parent_fd,
+            expected.dir_dev,
+            expected.dir_ino,
+            rule=True,
+        )
+        _stat_rule_entry(name, expected)
+        os.replace(
+            tmp_name, RULE_FILENAME, src_dir_fd=expected._dir_fd, dst_dir_fd=expected._dir_fd
+        )
+        tmp_name = None
     except OSError as exc:
         raise GdiffError(f"Cannot write {expected.path}: {exc}") from None
     finally:
-        _close_fd(write_fd)
+        if tmp_name is not None:
+            _unlink_quietly(tmp_name, dir_fd=expected._dir_fd)
     return expected.path
 
 
-def _open_rule_for_write(name: str, expected: ProjectTarget) -> int:
+def _stat_rule_entry(name: str, expected: ProjectTarget) -> os.stat_result:
     assert expected._dir_fd is not None
     try:
-        return os.open(
-            RULE_FILENAME,
-            os.O_WRONLY | os.O_NOFOLLOW,
-            dir_fd=expected._dir_fd,
-        )
+        current = os.stat(RULE_FILENAME, dir_fd=expected._dir_fd, follow_symlinks=False)
     except FileNotFoundError:
         raise _project_rule_missing_error(name) from None
     except OSError as exc:
         if exc.errno in (errno.ELOOP, errno.EISDIR, errno.ENOTDIR):
             raise _project_rule_changed_error(name) from None
         raise GdiffError(f"Cannot write {expected.path}: {exc}") from None
+    if not _matches_regular_file(current, expected) or current.st_nlink == 0:
+        raise _project_rule_changed_error(name)
+    return current
 
 
 def _reset_project_rule_by_path(name: str, expected: ProjectTarget, content: bytes) -> Path:
     current_path = existing_project_rule(name)
     if current_path is None:
         raise _project_rule_missing_error(name)
+    file_stat = _verify_rule_path_matches(name, current_path, expected)
+    mode = stat.S_IMODE(file_stat.st_mode)
+    tmp_path: Path | None = None
+    try:
+        tmp_path = _write_temp_rule_path(current_path.parent, content, mode=mode)
+        _verify_rule_path_matches(name, current_path, expected)
+        os.replace(tmp_path, current_path)
+        tmp_path = None
+    except OSError as exc:
+        raise GdiffError(f"Cannot write {current_path}: {exc}") from None
+    finally:
+        if tmp_path is not None:
+            _unlink_quietly(tmp_path)
+    return current_path
+
+
+def _verify_rule_path_matches(
+    name: str,
+    current_path: Path,
+    expected: ProjectTarget,
+) -> os.stat_result:
     try:
         dir_stat = os.lstat(current_path.parent)
         file_stat = os.lstat(current_path)
@@ -381,18 +470,7 @@ def _reset_project_rule_by_path(name: str, expected: ProjectTarget, content: byt
         or not _matches_regular_file(file_stat, expected)
     ):
         raise _project_rule_changed_error(name)
-    try:
-        with current_path.open("r+b") as dst:
-            if not _matches_regular_file(os.fstat(dst.fileno()), expected):
-                raise _project_rule_changed_error(name)
-            dst.seek(0)
-            dst.truncate()
-            dst.write(content)
-    except FileNotFoundError:
-        raise _project_rule_missing_error(name) from None
-    except OSError as exc:
-        raise GdiffError(f"Cannot write {current_path}: {exc}") from None
-    return current_path
+    return file_stat
 
 
 def _matches_regular_file(file_stat: os.stat_result, expected: ProjectTarget) -> bool:
@@ -563,6 +641,78 @@ def _write_all(fd: int, data: bytes) -> None:
     written = 0
     while written < len(view):
         written += os.write(fd, view[written:])
+
+
+def _temp_rule_name() -> str:
+    return f".{RULE_FILENAME}.{secrets.token_hex(8)}.tmp"
+
+
+def _write_temp_rule_fd(dir_fd: int, content: bytes, mode: int = 0o666) -> str:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    if hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+    for _ in range(16):
+        tmp_name = _temp_rule_name()
+        try:
+            fd = os.open(tmp_name, flags, mode, dir_fd=dir_fd)
+        except FileExistsError:
+            continue
+        break
+    else:
+        raise OSError(errno.EEXIST, os.strerror(errno.EEXIST))
+
+    closed = False
+    try:
+        _write_all(fd, content)
+        os.fsync(fd)
+        closed = True
+        os.close(fd)
+    except BaseException:
+        if not closed:
+            _close_fd(fd)
+        _unlink_quietly(tmp_name, dir_fd=dir_fd)
+        raise
+    return tmp_name
+
+
+def _write_temp_rule_path(directory: Path, content: bytes, mode: int = 0o666) -> Path:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    if hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+    for _ in range(16):
+        tmp_path = directory / _temp_rule_name()
+        try:
+            fd = os.open(tmp_path, flags, mode)
+        except FileExistsError:
+            continue
+        break
+    else:
+        raise OSError(errno.EEXIST, os.strerror(errno.EEXIST))
+
+    closed = False
+    try:
+        _write_all(fd, content)
+        os.fsync(fd)
+        closed = True
+        os.close(fd)
+    except BaseException:
+        if not closed:
+            _close_fd(fd)
+        _unlink_quietly(tmp_path)
+        raise
+    return tmp_path
+
+
+def _unlink_quietly(path: str | Path, *, dir_fd: int | None = None) -> None:
+    try:
+        if dir_fd is None:
+            os.unlink(path)
+        else:
+            os.unlink(path, dir_fd=dir_fd)
+    except OSError:
+        pass
 
 
 def _project_missing_error(name: str, *, removed_during_prompt: bool = False) -> GdiffError:
