@@ -159,13 +159,14 @@ def test_existing_project_dir_wraps_root_is_dir_oserror(
 ) -> None:
     monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
     projects = tmp_path / rules.PROJECTS_DIRNAME
+    real_stat = Path.stat
 
-    def fail_is_dir(self: Path) -> bool:
+    def fail_stat(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
         if self == projects:
             raise OSError("permission denied")
-        return False
+        return real_stat(self, follow_symlinks=follow_symlinks)
 
-    monkeypatch.setattr(Path, "is_dir", fail_is_dir)
+    monkeypatch.setattr(Path, "stat", fail_stat)
 
     with pytest.raises(GdiffError) as excinfo:
         rules.existing_project_dir("app")
@@ -180,14 +181,14 @@ def test_existing_project_dir_wraps_entry_is_dir_oserror(
     projects = tmp_path / rules.PROJECTS_DIRNAME
     entry = projects / "app"
     entry.mkdir(parents=True)
-    real_is_dir = Path.is_dir
+    real_stat = Path.stat
 
-    def fail_entry_is_dir(self: Path) -> bool:
+    def fail_entry_stat(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
         if self == entry:
             raise OSError("permission denied")
-        return real_is_dir(self)
+        return real_stat(self, follow_symlinks=follow_symlinks)
 
-    monkeypatch.setattr(Path, "is_dir", fail_entry_is_dir)
+    monkeypatch.setattr(Path, "stat", fail_entry_stat)
 
     with pytest.raises(GdiffError) as excinfo:
         rules.existing_project_dir("app")
@@ -251,13 +252,14 @@ def test_existing_project_rule_wraps_is_file_oserror(
     rule = tmp_path / rules.PROJECTS_DIRNAME / "app" / rules.RULE_FILENAME
     rule.parent.mkdir(parents=True)
     rule.write_text(RULE_TEXT)
+    real_stat = Path.stat
 
-    def fail_is_file(self: Path) -> bool:
+    def fail_stat(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
         if self == rule:
             raise OSError("permission denied")
-        return False
+        return real_stat(self, follow_symlinks=follow_symlinks)
 
-    monkeypatch.setattr(Path, "is_file", fail_is_file)
+    monkeypatch.setattr(Path, "stat", fail_stat)
 
     with pytest.raises(GdiffError) as excinfo:
         rules.existing_project_rule("app")
@@ -342,13 +344,14 @@ def test_list_projects_wraps_root_is_dir_oserror(
 ) -> None:
     monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
     projects = tmp_path / rules.PROJECTS_DIRNAME
+    real_stat = Path.stat
 
-    def fail_is_dir(self: Path) -> bool:
+    def fail_stat(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
         if self == projects:
             raise OSError("permission denied")
-        return False
+        return real_stat(self, follow_symlinks=follow_symlinks)
 
-    monkeypatch.setattr(Path, "is_dir", fail_is_dir)
+    monkeypatch.setattr(Path, "stat", fail_stat)
 
     with pytest.raises(GdiffError) as excinfo:
         rules.list_projects()
@@ -363,14 +366,14 @@ def test_list_projects_wraps_entry_is_dir_oserror(
     projects = tmp_path / rules.PROJECTS_DIRNAME
     entry = projects / "app"
     entry.mkdir(parents=True)
-    real_is_dir = Path.is_dir
+    real_stat = Path.stat
 
-    def fail_entry_is_dir(self: Path) -> bool:
+    def fail_entry_stat(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
         if self == entry:
             raise OSError("permission denied")
-        return real_is_dir(self)
+        return real_stat(self, follow_symlinks=follow_symlinks)
 
-    monkeypatch.setattr(Path, "is_dir", fail_entry_is_dir)
+    monkeypatch.setattr(Path, "stat", fail_entry_stat)
 
     with pytest.raises(GdiffError) as excinfo:
         rules.list_projects()
@@ -386,13 +389,14 @@ def test_list_projects_wraps_rule_is_file_oserror(
     rule = projects / "app" / rules.RULE_FILENAME
     rule.parent.mkdir(parents=True)
     rule.write_text(RULE_TEXT)
+    real_stat = Path.stat
 
-    def fail_is_file(self: Path) -> bool:
+    def fail_rule_stat(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
         if self == rule:
             raise OSError("permission denied")
-        return False
+        return real_stat(self, follow_symlinks=follow_symlinks)
 
-    monkeypatch.setattr(Path, "is_file", fail_is_file)
+    monkeypatch.setattr(Path, "stat", fail_rule_stat)
 
     with pytest.raises(GdiffError) as excinfo:
         rules.list_projects()
@@ -487,6 +491,69 @@ def test_resolve_rule_fails_when_projects_dir_cannot_be_scanned(
         rules.resolve_rule(project="app-12345678")
 
     assert str(excinfo.value) == f"Cannot read projects directory {projects}: permission denied"
+
+
+def test_is_dir_and_is_file_return_false_when_missing(tmp_path: Path) -> None:
+    missing = tmp_path / "missing"
+    not_a_dir = tmp_path / "file"
+    not_a_dir.write_text("x")
+
+    assert rules._is_dir(missing) is False
+    assert rules._is_dir(not_a_dir / "child") is False
+    assert rules._is_file(missing) is False
+    assert rules._is_file(not_a_dir / "child") is False
+
+
+def test_resolve_rule_fails_when_project_rule_metadata_cannot_be_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _clear_config_environment(monkeypatch, tmp_path / "home")
+    config = tmp_path / "config"
+    rule = config / rules.PROJECTS_DIRNAME / "app-12345678" / rules.RULE_FILENAME
+    rule.parent.mkdir(parents=True)
+    rule.write_text(RULE_TEXT)
+    (config / rules.RULE_FILENAME).write_text(RULE_TEXT)
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(config))
+    real_stat = Path.stat
+
+    def fail_stat(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if self == rule:
+            raise PermissionError(errno.EACCES, "permission denied")
+        return real_stat(self, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", fail_stat)
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules.resolve_rule(project="app-12345678")
+
+    assert str(excinfo.value) == f"Cannot read rule file {rule}: [Errno 13] permission denied"
+
+
+def test_resolve_rule_fails_when_projects_root_metadata_cannot_be_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _clear_config_environment(monkeypatch, tmp_path / "home")
+    config = tmp_path / "config"
+    projects = config / rules.PROJECTS_DIRNAME
+    projects.mkdir(parents=True)
+    (config / rules.RULE_FILENAME).write_text(RULE_TEXT)
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(config))
+    real_stat = Path.stat
+
+    def fail_stat(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if self == projects:
+            raise PermissionError(errno.EACCES, "permission denied")
+        return real_stat(self, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", fail_stat)
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules.resolve_rule(project="app-12345678")
+
+    assert (
+        str(excinfo.value)
+        == f"Cannot read projects directory {projects}: [Errno 13] permission denied"
+    )
 
 
 def test_resolve_rule_reports_a_missing_built_in_rule(
