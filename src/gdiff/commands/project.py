@@ -1,6 +1,7 @@
 """gdiff project <create|list|path|reset|remove>: manage per-project rule files."""
 
 import argparse
+from collections import Counter
 from collections.abc import Callable
 
 from gdiff import git, rules, ui
@@ -66,14 +67,17 @@ def run_list() -> None:
     if not projects:
         print("No project rules found.")
         return
+    counts = Counter(rules.project_display_name(project_id) for project_id in projects)
     current = git.project_name()
     highlight = current in projects
-    for name in projects:
+    for project_id in projects:
+        display = rules.project_display_name(project_id)
+        label = project_id if counts[display] > 1 else display
         if highlight:
-            marker = "* " if name == current else "  "
-            print(f"{marker}{name}")
+            marker = "* " if project_id == current else "  "
+            print(f"{marker}{label}")
         else:
-            print(name)
+            print(label)
 
 
 def run_path() -> None:
@@ -103,17 +107,30 @@ def run_reset() -> None:
 
 
 def run_remove(name: str) -> None:
-    target = rules.existing_project_dir(name)
-    if target is None:
+    matches = rules.find_projects(name)
+    if not matches:
         raise GdiffError(
             f"Project '{name}' not found.",
             hint="Run 'gdiff project list' to see existing projects.",
         )
-    if not ui.confirm(f"Remove project '{name}' ({target})?"):
+    if len(matches) > 1:
+        options = ", ".join(matches)
+        raise GdiffError(
+            f"Multiple projects match '{name}': {options}.",
+            hint="Specify the full project name with its hash.",
+        )
+    target_name = matches[0]
+    target = rules.existing_project_dir(target_name)
+    if target is None:
+        raise GdiffError(
+            f"Project '{target_name}' not found.",
+            hint="Run 'gdiff project list' to see existing projects.",
+        )
+    if not ui.confirm(f"Remove project '{target_name}' ({target})?"):
         print("Operation cancelled.")
         return
-    rules.remove_project(name)
-    ui.success(f"Removed project '{name}'")
+    rules.remove_project(target_name)
+    ui.success(f"Removed project '{target_name}'")
 
 
 def run(args: argparse.Namespace) -> int:
