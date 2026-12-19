@@ -763,6 +763,72 @@ def test_write_project_rule_rejects_invalid_names(name: str) -> None:
     assert str(excinfo.value) == f"Invalid project name: '{name}'."
 
 
+def test_write_project_rule_rejects_case_mismatched_existing_dir_before_reading_rule(
+    paths: _Paths, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path / "config"))
+    existing = rules.projects_dir() / "MyApp"
+    existing.mkdir(parents=True)
+    paths.source.unlink()
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules.write_project_rule("myapp", overwrite=False)
+
+    assert (
+        str(excinfo.value)
+        == "Project directory 'MyApp' already exists with different case than 'myapp'."
+    )
+    assert not (rules.projects_dir() / "myapp").exists()
+    assert not (existing / rules.RULE_FILENAME).exists()
+
+
+def test_write_project_rule_ignores_case_mismatched_non_directory_and_other_dirs(
+    paths: _Paths, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path / "config"))
+    projects = rules.projects_dir()
+    projects.mkdir(parents=True)
+    (projects / "MyApp").write_text("not a dir")
+    (projects / "other").mkdir()
+
+    target = rules.write_project_rule("myapp", overwrite=False)
+
+    assert target == rules.project_rule_path("myapp")
+    assert target.read_text() == RULE_TEXT
+
+
+def test_write_project_rule_allows_exact_match_even_when_case_variant_also_exists(
+    paths: _Paths, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path / "config"))
+    projects = rules.projects_dir()
+    (projects / "MyApp").mkdir(parents=True)
+    (projects / "myapp").mkdir(parents=True)
+
+    target = rules.write_project_rule("myapp", overwrite=False)
+
+    assert target == rules.project_rule_path("myapp")
+    assert target.read_text() == RULE_TEXT
+
+
+def test_write_project_rule_wraps_projects_dir_scan_oserror(
+    paths: _Paths, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path / "config"))
+    projects = rules.projects_dir()
+    projects.mkdir(parents=True)
+
+    def fail_scan(self: Path) -> object:
+        raise OSError("permission denied")
+
+    monkeypatch.setattr(Path, "iterdir", fail_scan)
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules.write_project_rule("app")
+
+    assert str(excinfo.value) == f"Cannot read projects directory {projects}: permission denied"
+
+
 def test_write_project_rule_passes_target_to_read_default_rule_bytes(
     paths: _Paths, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
