@@ -100,7 +100,7 @@ def existing_project_rule(name: str) -> Path | None:
         return None
     candidate = entry / RULE_FILENAME
     try:
-        return candidate if candidate.is_file() else None
+        return candidate if _is_file(candidate) else None
     except OSError as exc:
         raise GdiffError(f"Cannot read rule file {candidate}: {exc}") from None
 
@@ -245,11 +245,11 @@ def list_projects() -> list[str]:
     """Return sorted names of projects that contain a rule.txt."""
     root = projects_dir()
     try:
-        if not root.is_dir():
+        if not _is_dir(root):
             return []
         entries = list(root.iterdir())
         return sorted(
-            entry.name for entry in entries if entry.is_dir() and (entry / RULE_FILENAME).is_file()
+            entry.name for entry in entries if _is_dir(entry) and _is_file(entry / RULE_FILENAME)
         )
     except OSError as exc:
         raise GdiffError(f"Cannot read projects directory {root}: {exc}") from None
@@ -760,18 +760,34 @@ def _project_rule_changed_error(name: str) -> GdiffError:
     )
 
 
+def _is_dir(path: Path) -> bool:
+    """Return True if path is a directory, propagating OS errors other than absence."""
+    try:
+        return stat.S_ISDIR(path.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
+def _is_file(path: Path) -> bool:
+    """Return True if path is a regular file, propagating OS errors other than absence."""
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
 def _check_project_dir_case(name: str) -> None:
     """Raise GdiffError if a project directory exists differing from name only by case."""
     root = projects_dir()
     try:
-        if not root.is_dir():
+        if not _is_dir(root):
             return
         entries = list(root.iterdir())
         if any(entry.name == name for entry in entries):
             return
         folded = name.casefold()
         for entry in entries:
-            if entry.name.casefold() == folded and entry.is_dir():
+            if entry.name.casefold() == folded and _is_dir(entry):
                 raise GdiffError(
                     f"Project directory '{entry.name}' already exists "
                     f"with different case than '{name}'."
@@ -786,11 +802,11 @@ def _exact_project_entry(name: str) -> Path | None:
         return None
     root = projects_dir()
     try:
-        if not root.is_dir():
+        if not _is_dir(root):
             return None
         entries = list(root.iterdir())
         for entry in entries:
-            if entry.name == name and entry.is_dir():
+            if entry.name == name and _is_dir(entry):
                 return entry
     except OSError as exc:
         raise GdiffError(f"Cannot read projects directory {root}: {exc}") from None
