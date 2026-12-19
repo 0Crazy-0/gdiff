@@ -20,8 +20,8 @@ def project_name() -> str | None:
     code, out = _run_bytes("rev-parse", "--path-format=absolute", "--git-common-dir")
     if code != 0:
         return None
-    raw = out.strip()
-    if not raw:
+    raw = out.removesuffix(b"\n")
+    if not raw.strip():
         return None
     common_dir = Path(os.fsdecode(raw)).resolve()
     name = common_dir.parent.name if common_dir.name == ".git" else common_dir.name
