@@ -170,6 +170,33 @@ def test_list_disambiguates_duplicate_display_names_with_full_ids(
     assert capsys.readouterr().out == "* alpha-11111111\n  alpha-22222222\n  beta\n"
 
 
+def test_list_uses_full_id_when_display_name_matches_another_project_id(
+    env: _Env, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env.projects = ["alpha-11111111", "alpha-11111111-22222222"]
+    env.current = None
+
+    project.run_list()
+
+    assert capsys.readouterr().out == "alpha\nalpha-11111111-22222222\n"
+
+
+def test_list_uses_full_id_when_display_name_matches_an_existing_project_dir(
+    env: _Env, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env.projects = ["alpha-11111111-22222222"]
+    env.current = None
+    monkeypatch.setattr(
+        rules,
+        "existing_project_dir",
+        lambda name: Path("projects") / name if name == "alpha-11111111" else None,
+    )
+
+    project.run_list()
+
+    assert capsys.readouterr().out == "alpha-11111111-22222222\n"
+
+
 # run_path
 
 
