@@ -56,7 +56,7 @@ def run(args: argparse.Namespace) -> int:
     # Same order as the bash version: rule problems are reported before git ones
     rule_text = ""
     using_default = False  # pragma: no mutate
-    project_used: str | None = None
+    project_used: str | None = None  # pragma: no mutate
 
     if not args.diff_only:
         rule_text, using_default, project_used = _load_rule(args.rule)
