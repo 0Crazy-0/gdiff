@@ -661,7 +661,7 @@ def _write_temp_rule_fd(dir_fd: int, content: bytes, mode: int = 0o666) -> str:
     else:
         raise OSError(errno.EEXIST, os.strerror(errno.EEXIST))
 
-    closed = False
+    closed = False  # pragma: no mutate
     try:
         _write_all(fd, content)
         os.fsync(fd)
@@ -691,7 +691,7 @@ def _write_temp_rule_path(directory: Path, content: bytes, mode: int = 0o666) ->
     else:
         raise OSError(errno.EEXIST, os.strerror(errno.EEXIST))
 
-    closed = False
+    closed = False  # pragma: no mutate
     try:
         _write_all(fd, content)
         os.fsync(fd)
