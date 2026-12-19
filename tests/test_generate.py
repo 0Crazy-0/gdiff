@@ -225,9 +225,10 @@ def test_empty_project_rule_hints_project_reset(
     project_rule.parent.mkdir(parents=True)
     project_rule.write_bytes(b"")
     monkeypatch.setattr(git, "project_name", lambda: "my-project")
+    args = _args()
 
     with pytest.raises(GdiffError) as excinfo:
-        generate.run(_args())
+        generate.run(args)
 
     assert (
         excinfo.value.hint
@@ -239,9 +240,10 @@ def test_empty_user_rule_hints_rule_reset(env: _Env) -> None:
     user_rule = rules.user_rule_path()
     user_rule.parent.mkdir(parents=True)
     user_rule.write_bytes(b"")
+    args = _args()
 
     with pytest.raises(GdiffError) as excinfo:
-        generate.run(_args())
+        generate.run(args)
 
     assert (
         excinfo.value.hint
