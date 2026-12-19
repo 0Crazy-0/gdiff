@@ -686,14 +686,15 @@ def _temp_rule_name() -> str:
     return f".{RULE_FILENAME}.{secrets.token_hex(8)}.tmp"
 
 
-def _write_temp_rule_fd(dir_fd: int, content: bytes, mode: int = 0o666) -> str:
+def _write_temp_rule_fd(dir_fd: int, content: bytes, mode: int | None = None) -> str:
+    open_mode = 0o666 if mode is None else mode
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
     if hasattr(os, "O_BINARY"):
         flags |= os.O_BINARY
     for _ in range(16):
         tmp_name = _temp_rule_name()
         try:
-            fd = os.open(tmp_name, flags, mode, dir_fd=dir_fd)
+            fd = os.open(tmp_name, flags, open_mode, dir_fd=dir_fd)
         except FileExistsError:
             continue
         break
@@ -703,6 +704,8 @@ def _write_temp_rule_fd(dir_fd: int, content: bytes, mode: int = 0o666) -> str:
     closed = False  # pragma: no mutate
     try:
         _write_all(fd, content)
+        if mode is not None and hasattr(os, "fchmod"):
+            os.fchmod(fd, mode)
         os.fsync(fd)
         closed = True
         os.close(fd)

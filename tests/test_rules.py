@@ -3028,6 +3028,44 @@ def test_write_temp_rule_fd_sets_flags_default_mode_and_binary(
     ]
     assert closed == [42]
 
+    calls.clear()
+    closed.clear()
+    fchmod_calls: list[tuple[int, int]] = []
+    monkeypatch.setattr(rules.os, "fchmod", lambda fd, mode: fchmod_calls.append((fd, mode)))
+
+    assert rules._write_temp_rule_fd(7, b"data", mode=0o600) == "tmp-rule"
+    assert calls == [
+        (
+            "tmp-rule",
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | 0x8000,
+            0o600,
+            7,
+        )
+    ]
+    assert fchmod_calls == [(42, 0o600)]
+    assert closed == [42]
+
+
+@_REQUIRES_DIR_FD
+def test_write_temp_rule_fd_restores_mode_only_when_specified(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    if not hasattr(os, "fchmod"):
+        pytest.skip("os.fchmod is not available on this platform")
+    old_umask = os.umask(0o077)
+    try:
+        dir_fd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            created_name = rules._write_temp_rule_fd(dir_fd, b"fresh")
+            assert stat.S_IMODE(os.stat(created_name, dir_fd=dir_fd).st_mode) == 0o600
+
+            reset_name = rules._write_temp_rule_fd(dir_fd, b"reset", mode=0o644)
+            assert stat.S_IMODE(os.stat(reset_name, dir_fd=dir_fd).st_mode) == 0o644
+        finally:
+            os.close(dir_fd)
+    finally:
+        os.umask(old_umask)
+
 
 @_REQUIRES_DIR_FD
 def test_write_temp_rule_fd_retries_and_raises_eexist_after_16_attempts(
