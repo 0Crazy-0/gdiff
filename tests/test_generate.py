@@ -172,6 +172,37 @@ def test_copy_with_project_rule(
     assert capsys.readouterr().out == "✓ Diff with rule 'my-project' copied to clipboard\n"
 
 
+def test_copy_with_hashed_project_rule_hides_hash_when_unique(
+    env: _Env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project_rule = rules.project_rule_path("gdiff-96bfbde7")
+    project_rule.parent.mkdir(parents=True)
+    project_rule.write_text("Project rule\n", encoding="utf-8", newline="")
+    monkeypatch.setattr(git, "project_name", lambda: "gdiff-96bfbde7")
+
+    code = generate.run(_args())
+
+    assert code == 0
+    assert env.copied == [f"{STAGED_DIFF}\n\nProject rule\n"]
+    assert capsys.readouterr().out == "✓ Diff with rule 'gdiff' copied to clipboard\n"
+
+
+def test_copy_with_hashed_project_rule_shows_hash_when_ambiguous(
+    env: _Env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for project_id in ("gdiff-96bfbde7", "gdiff-12345678"):
+        project_rule = rules.project_rule_path(project_id)
+        project_rule.parent.mkdir(parents=True)
+        project_rule.write_text("Project rule\n", encoding="utf-8", newline="")
+    monkeypatch.setattr(git, "project_name", lambda: "gdiff-96bfbde7")
+
+    code = generate.run(_args())
+
+    assert code == 0
+    assert env.copied == [f"{STAGED_DIFF}\n\nProject rule\n"]
+    assert capsys.readouterr().out == "✓ Diff with rule 'gdiff-96bfbde7' copied to clipboard\n"
+
+
 def test_copy_with_user_rule(
     env: _Env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
