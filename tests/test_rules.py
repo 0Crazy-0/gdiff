@@ -3371,6 +3371,36 @@ def test_read_default_rule_bytes_reads_and_wraps_errors(
     assert str(excinfo.value) == f"Built-in rule file is missing: {paths.source}"
 
 
+def test_read_default_rule_bytes_wraps_is_file_oserror(
+    paths: _Paths, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    target = tmp_path / "target.txt"
+
+    def fail_is_file(self: Path) -> bool:
+        if self == paths.source:
+            raise OSError("permission denied")
+        return False
+
+    monkeypatch.setattr(Path, "is_file", fail_is_file)
+    with pytest.raises(GdiffError) as excinfo:
+        rules._read_default_rule_bytes(target)
+    assert str(excinfo.value) == f"Cannot write {target}: permission denied"
+
+
+def test_read_default_rule_bytes_reports_missing_on_read_file_not_found(
+    paths: _Paths, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    target = tmp_path / "target.txt"
+
+    def fail_read_bytes(self: Path) -> bytes:
+        raise FileNotFoundError("gone")
+
+    monkeypatch.setattr(Path, "read_bytes", fail_read_bytes)
+    with pytest.raises(GdiffError) as excinfo:
+        rules._read_default_rule_bytes(target)
+    assert str(excinfo.value) == f"Built-in rule file is missing: {paths.source}"
+
+
 # _write_all
 
 

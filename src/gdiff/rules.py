@@ -705,10 +705,12 @@ def _remove_dir_contents(dir_fd: int) -> None:
 
 def _read_default_rule_bytes(target: Path) -> bytes:
     source = default_rule_path()
-    if not source.is_file():
-        raise GdiffError(f"Built-in rule file is missing: {source}")
     try:
+        if not source.is_file():
+            raise GdiffError(f"Built-in rule file is missing: {source}")
         return source.read_bytes()
+    except FileNotFoundError:
+        raise GdiffError(f"Built-in rule file is missing: {source}") from None
     except OSError as exc:
         raise GdiffError(f"Cannot write {target}: {exc}") from None
 
