@@ -308,6 +308,7 @@ def env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Env:
     # No user rule on disk, so the built-in one is the default
     monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setattr(git, "ensure_repo", lambda: None)
+    monkeypatch.setattr(git, "project_name", lambda: None)
     monkeypatch.setattr(git, "has_staged", lambda: fake.has_staged)
     monkeypatch.setattr(git, "staged_diff", lambda: STAGED_DIFF)
     monkeypatch.setattr(git, "resolve_commit", resolve_commit)
