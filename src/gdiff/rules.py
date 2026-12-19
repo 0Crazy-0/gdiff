@@ -21,6 +21,12 @@ PROJECTS_DIRNAME = "projects"
 
 _PROJECT_SUFFIX_RE = re.compile(r"^(.+)-([0-9a-f]{8})$")
 
+_HARD_LINK_UNSUPPORTED_ERRNOS = frozenset(
+    code
+    for name in ("EPERM", "EOPNOTSUPP", "ENOTSUP", "ENOSYS", "EINVAL")
+    if (code := getattr(errno, name, None)) is not None
+)
+
 _SUPPORTS_DIR_FD = (
     hasattr(os, "O_DIRECTORY")
     and hasattr(os, "O_NOFOLLOW")
@@ -343,7 +349,14 @@ def _write_project_rule_by_fd(target: Path, content: bytes, *, overwrite: bool) 
             os.replace(tmp_name, RULE_FILENAME, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
             tmp_name = None
         else:
-            os.link(tmp_name, RULE_FILENAME, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+            try:
+                os.link(tmp_name, RULE_FILENAME, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+            except FileExistsError:
+                raise
+            except OSError as exc:
+                if exc.errno not in _HARD_LINK_UNSUPPORTED_ERRNOS:
+                    raise
+                _write_rule_exclusive_fd(dir_fd, content)
     except FileExistsError:
         if not overwrite:
             raise
@@ -365,7 +378,14 @@ def _write_project_rule_by_path(target: Path, content: bytes, *, overwrite: bool
             os.replace(tmp_path, target)
             tmp_path = None
         else:
-            os.link(tmp_path, target)
+            try:
+                os.link(tmp_path, target)
+            except FileExistsError:
+                raise
+            except OSError as exc:
+                if exc.errno not in _HARD_LINK_UNSUPPORTED_ERRNOS:
+                    raise
+                _write_rule_exclusive_path(target, content)
     except FileExistsError:
         if not overwrite:
             raise
@@ -715,6 +735,44 @@ def _write_temp_rule_path(directory: Path, content: bytes, mode: int = 0o666) ->
         _unlink_quietly(tmp_path)
         raise
     return tmp_path
+
+
+def _write_rule_exclusive_fd(dir_fd: int, content: bytes, mode: int = 0o666) -> None:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    if hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+    fd = os.open(RULE_FILENAME, flags, mode, dir_fd=dir_fd)
+    closed = False  # pragma: no mutate
+    try:
+        _write_all(fd, content)
+        os.fsync(fd)
+        closed = True
+        os.close(fd)
+    except BaseException:
+        if not closed:
+            _close_fd(fd)
+        _unlink_quietly(RULE_FILENAME, dir_fd=dir_fd)
+        raise
+
+
+def _write_rule_exclusive_path(target: Path, content: bytes, mode: int = 0o666) -> None:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    if hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+    fd = os.open(target, flags, mode)
+    closed = False  # pragma: no mutate
+    try:
+        _write_all(fd, content)
+        os.fsync(fd)
+        closed = True
+        os.close(fd)
+    except BaseException:
+        if not closed:
+            _close_fd(fd)
+        _unlink_quietly(target)
+        raise
 
 
 def _unlink_quietly(path: str | Path, *, dir_fd: int | None = None) -> None:
