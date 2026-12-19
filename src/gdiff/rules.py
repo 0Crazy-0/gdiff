@@ -228,10 +228,14 @@ def project_display_name(project_id: str) -> str:
 
 
 def project_label(project_id: str) -> str:
-    """Return the display name unless multiple projects share it, then the full ID."""
+    """Return the display name unless it is ambiguous or matches another project ID."""
     display = project_display_name(project_id)
-    matches = sum(1 for other in list_projects() if project_display_name(other) == display)
-    return project_id if matches > 1 else display
+    projects = list_projects()
+    matches = sum(1 for other in projects if project_display_name(other) == display)
+    collides_with_id = display != project_id and (
+        display in projects or existing_project_dir(display) is not None
+    )
+    return project_id if matches > 1 or collides_with_id else display
 
 
 def find_projects(name_or_id: str) -> list[str]:
