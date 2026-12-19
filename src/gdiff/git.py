@@ -27,7 +27,7 @@ def project_name() -> str | None:
     name = common_dir.parent.name if common_dir.name == ".git" else common_dir.name
     if not name:
         return None
-    digest = hashlib.sha256(os.path.normcase(str(common_dir)).encode("utf-8")).hexdigest()[:8]
+    digest = hashlib.sha256(os.path.normcase(str(common_dir)).encode()).hexdigest()[:8]
     return f"{name}-{digest}"
 
 
