@@ -27,7 +27,7 @@ Have you ever spent 10 minutes staring at a terminal, trying to figure out what 
 | `gdiff -c [REF]` | the diff of a past commit | clipboard | yes |
 | `gdiff message [REF]` | the message of a past commit | terminal | no |
 
-Two modifiers tweak the diff output: `-p` prints instead of copying, and `-d` copies only the diff, without the rule. You can also manage your prompt rule with `gdiff rule <path|init|reset>`.
+Two modifiers tweak the diff output: `-p` prints instead of copying, and `-d` copies only the diff, without the rule. You can also manage your global rule with `gdiff rule <path|init|reset>` and per-project rules with `gdiff project <create|list|path|reset|remove>`.
 
 ---
 
@@ -41,7 +41,7 @@ Most AI commit assistants are overly complicated. They demand:
 `gdiff` takes a completely different, **human-centric, ultra-lightweight approach**:
 
 1.  **No API Keys & Completely Free**: It doesn't connect directly to any API. It sends your diffs + prompt guidelines to your system clipboard, so you can paste them anywhere: **any web LLM interface** (Gemini, ChatGPT, Claude), your **IDE-integrated AI chat**, or **any agent CLI** (opencode, Claude Code, Codex, agy). You can also teach your agent to run `gdiff --print` on its own, so it reads your rule and writes the commit for you, for example right after finishing a feature or a refactor.
-2.  **100% Customizable Prompts**: Your rules live in a plain text file (`rule.txt`). You can easily tweak the guidelines to fit the way you work: your team's conventions, your project, or your personal style.
+2.  **100% Customizable Prompts**: Your rules live in plain text files (`rule.txt`), both globally and per project. You can easily tweak the guidelines to fit the way you work: your team's conventions, each repository, or your personal style.
 3.  **Your Whole History, Not Just What Is Staged**: Write a message for new changes, or grab the diff and message of any past commit to read it, review it, or hand it to an LLM.
 4.  **Zero-Dependency & Cross-Platform**: Written in pure Python (3.10+) using only the standard library—no third-party packages required. Runs natively on **Linux**, **macOS**, and **Windows** with only `git` and a system clipboard tool.
 
@@ -122,7 +122,7 @@ gdiff
 ```text
 ✓ Diff with default rule copied to clipboard
 ```
-*(If you have initialized a custom user rule or passed `-r`, it prints `✓ Diff with rule copied to clipboard`.)*
+*(If the current repository has a project rule, it prints `✓ Diff with rule '<project>' copied to clipboard`. If you pass `-r` or use a custom user rule, it prints `✓ Diff with rule copied to clipboard`.)*
 
 ### 4. Ask the AI and Commit!
 Paste the clipboard contents into any AI chat, copy the suggested message, and commit:
@@ -147,8 +147,29 @@ nano ~/.config/gdiff/rule.txt
 
 The next time you run `gdiff`, your customized prompt will automatically be appended.
 
-*   Check which rule file is currently active: `gdiff rule path`
+*   Check which global rule file is active: `gdiff rule path`
 *   Reset your rule back to the built-in default: `gdiff rule reset`
+
+### How to Use a Different Rule per Project
+If you work across repositories with different commit conventions, you can create a dedicated rule file for the current repo. `gdiff` automatically detects the project name from the main repository directory (worktree-aware, including bare repositories) and matches directory names with exact case on every OS.
+
+```bash
+gdiff project create
+```
+
+This creates `~/.config/gdiff/projects/<project>/rule.txt` (on Windows: `%APPDATA%\gdiff\projects\<project>\rule.txt`) from the built-in default rule without overwriting an existing one. Edit it with your project's guidelines, and the next time you run `gdiff` in that repository (or any of its worktrees), it will be used automatically instead of your global rule:
+
+```text
+✓ Diff with rule '<project>' copied to clipboard
+```
+
+Useful project rule commands:
+*   List all projects with a custom rule (marks the current repository with `* ` if it has one): `gdiff project list`
+*   Show the current project's rule file path: `gdiff project path`
+*   Reset the current project's rule to the built-in default (asks for confirmation): `gdiff project reset`
+*   Delete a project's rule directory (asks for confirmation, exact case match): `gdiff project remove <name>`
+
+> **Note:** Project rules are stored inside your `gdiff` config directory, not inside the repository itself, so they never pollute `git status`.
 
 ### How to Use a One-off Rule
 To use a custom `.txt` prompt file for a single execution:
@@ -248,12 +269,23 @@ Print a commit message to the terminal, exactly as written.
 | `-i`, `--info` | Prepend a header with the commit hash, short hash, author and date. |
 | `-h`, `--help` | Show help information for `message`. |
 
-#### `gdiff rule <path|init|reset>`
-Show which rule file is used and manage your personal rule file.
+#### `gdiff project <create|list|path|reset>` / `gdiff project remove <name>`
+Manage per-project rule files stored in `<config>/projects/<project>/rule.txt`. The project name is resolved from the main repository directory (worktree-aware) with exact case matching on every OS.
 
 | Action | Description |
 | :--- | :--- |
-| `path` | Show which rule file is currently being used. |
+| `create` | Create a rule for the current project from the built-in default (does not overwrite an existing file). |
+| `list` | List all projects that have a custom `rule.txt` (sorted; marks the current project with `* ` if present). |
+| `path` | Show the current project's rule file path. |
+| `reset` | Overwrite the current project's rule with the built-in default (prompts for confirmation). |
+| `remove <name>` | Delete a project's rule directory (prompts for confirmation; exact case match). |
+
+#### `gdiff rule <path|init|reset>`
+Show which global rule file is used and manage your personal rule file.
+
+| Action | Description |
+| :--- | :--- |
+| `path` | Show the active user rule file or built-in default (use `gdiff project path` for the current project's rule). |
 | `init` | Create an editable copy of the built-in default rule in your config directory (does not overwrite an existing file). |
 | `reset` | Overwrite your user rule file with the built-in default rule (prompts for confirmation if one exists). |
 
@@ -261,8 +293,9 @@ Show which rule file is used and manage your personal rule file.
 `gdiff` evaluates which rule file to use in the following strict hierarchy (from highest priority to lowest):
 
 1. **Command-Line Override**: `--rule <file>` / `-r <file>` (must have a `.txt` extension).
-2. **User Config**: `~/.config/gdiff/rule.txt` on Linux/macOS (respects `$XDG_CONFIG_HOME`), or `%APPDATA%\gdiff\rule.txt` on Windows. You can override the config directory on any OS with `$GDIFF_CONFIG_HOME`.
-3. **Built-in Default Rule**: The default rule packaged inside `gdiff`.
+2. **Project Rule**: `~/.config/gdiff/projects/<project>/rule.txt` on Linux/macOS (respects `$XDG_CONFIG_HOME`), or `%APPDATA%\gdiff\projects\<project>\rule.txt` on Windows. Matched by exact repository directory name (worktree-aware).
+3. **User Config**: `~/.config/gdiff/rule.txt` on Linux/macOS (respects `$XDG_CONFIG_HOME`), or `%APPDATA%\gdiff\rule.txt` on Windows. You can override the config directory on any OS with `$GDIFF_CONFIG_HOME`.
+4. **Built-in Default Rule**: The default rule packaged inside `gdiff`.
 
 ### Supported Clipboard Managers
 `gdiff` automatically detects your environment and picks the right clipboard tool:
