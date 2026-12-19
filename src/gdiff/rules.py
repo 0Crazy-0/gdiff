@@ -32,6 +32,7 @@ _SUPPORTS_DIR_FD = (
     and hasattr(os, "O_NOFOLLOW")
     and os.open in os.supports_dir_fd
     and os.stat in os.supports_dir_fd
+    and os.mkdir in os.supports_dir_fd
     and os.listdir in os.supports_fd
     and os.scandir in os.supports_fd
     and os.rmdir in os.supports_dir_fd
@@ -548,13 +549,29 @@ def _remove_project_by_fd(name: str, expected: ProjectTarget) -> Path:
         expected.ino,
         rule=False,
     )
+    stage_name: str | None = None
+    stage_fd: int | None = None
+    entry_name = "target"
     try:
+        stage_name, stage_fd = _create_staging_dir_fd(expected._parent_fd)
+        os.rename(name, entry_name, src_dir_fd=expected._parent_fd, dst_dir_fd=stage_fd)
+        moved = os.stat(entry_name, dir_fd=stage_fd, follow_symlinks=False)
+        if not stat.S_ISDIR(moved.st_mode) or (moved.st_dev, moved.st_ino) != (
+            expected.dev,
+            expected.ino,
+        ):
+            _restore_if_absent_fd(stage_fd, entry_name, expected._parent_fd, name)
+            raise _project_changed_error(name)
         _remove_dir_contents(expected._dir_fd)
-        os.rmdir(name, dir_fd=expected._parent_fd)
+        os.rmdir(entry_name, dir_fd=stage_fd)
     except FileNotFoundError:
         raise _project_missing_error(name, removed_during_prompt=True) from None
     except OSError as exc:
         raise GdiffError(f"Cannot remove project directory {expected.path}: {exc}") from None
+    finally:
+        _close_fd(stage_fd)
+        if stage_name is not None:
+            _rmdir_quietly(stage_name, dir_fd=expected._parent_fd)
     return expected.path
 
 
@@ -570,15 +587,36 @@ def _remove_project_by_path(name: str, expected: ProjectTarget) -> Path:
         raise GdiffError(f"Cannot remove project directory {target}: {exc}") from None
     if not stat.S_ISDIR(st.st_mode) or (st.st_dev, st.st_ino) != (expected.dev, expected.ino):
         raise _project_changed_error(name)
-    return _rmtree_or_error(target)
+    stage_dir: Path | None = None
+    try:
+        stage_dir = _create_staging_dir_path(target.parent)
+        staged_target = stage_dir / "target"
+        os.rename(target, staged_target)
+        moved = os.lstat(staged_target)
+        if not stat.S_ISDIR(moved.st_mode) or (moved.st_dev, moved.st_ino) != (
+            expected.dev,
+            expected.ino,
+        ):
+            _restore_if_absent_path(staged_target, target)
+            raise _project_changed_error(name)
+        _rmtree_or_error(staged_target, display_path=target)
+    except FileNotFoundError:
+        raise _project_missing_error(name, removed_during_prompt=True) from None
+    except OSError as exc:
+        raise GdiffError(f"Cannot remove project directory {target}: {exc}") from None
+    finally:
+        if stage_dir is not None:
+            _rmdir_quietly(stage_dir)
+    return target
 
 
-def _rmtree_or_error(target: Path) -> Path:
+def _rmtree_or_error(target: Path, *, display_path: Path | None = None) -> Path:
+    label = display_path if display_path is not None else target
     try:
         shutil.rmtree(target)
     except OSError as exc:
-        raise GdiffError(f"Cannot remove project directory {target}: {exc}") from None
-    return target
+        raise GdiffError(f"Cannot remove project directory {label}: {exc}") from None
+    return label
 
 
 def _is_valid_project_name(name: str) -> bool:
@@ -791,6 +829,73 @@ def _unlink_quietly(path: str | Path, *, dir_fd: int | None = None) -> None:
             os.unlink(path)
         else:
             os.unlink(path, dir_fd=dir_fd)
+    except OSError:
+        pass
+
+
+def _temp_remove_name() -> str:
+    return f".gdiff-remove-{secrets.token_hex(8)}"
+
+
+def _create_staging_dir_fd(parent_fd: int) -> tuple[str, int]:
+    for _ in range(16):
+        stage_name = _temp_remove_name()
+        try:
+            os.mkdir(stage_name, 0o700, dir_fd=parent_fd)
+        except FileExistsError:
+            continue
+        try:
+            stage_fd = os.open(
+                stage_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd
+            )
+        except BaseException:
+            _rmdir_quietly(stage_name, dir_fd=parent_fd)
+            raise
+        return stage_name, stage_fd
+    raise OSError(errno.EEXIST, os.strerror(errno.EEXIST))
+
+
+def _create_staging_dir_path(parent: Path) -> Path:
+    for _ in range(16):
+        stage_dir = parent / _temp_remove_name()
+        try:
+            os.mkdir(stage_dir, 0o700)
+        except FileExistsError:
+            continue
+        return stage_dir
+    raise OSError(errno.EEXIST, os.strerror(errno.EEXIST))
+
+
+def _rmdir_quietly(path: str | Path, *, dir_fd: int | None = None) -> None:
+    try:
+        if dir_fd is None:
+            os.rmdir(path)
+        else:
+            os.rmdir(path, dir_fd=dir_fd)
+    except OSError:
+        pass
+
+
+def _restore_if_absent_fd(src_dir_fd: int, src_name: str, dst_dir_fd: int, dst_name: str) -> None:
+    try:
+        os.stat(dst_name, dir_fd=dst_dir_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        try:
+            os.rename(src_name, dst_name, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
+        except OSError:
+            pass
+    except OSError:
+        pass
+
+
+def _restore_if_absent_path(src: Path, dst: Path) -> None:
+    try:
+        os.lstat(dst)
+    except FileNotFoundError:
+        try:
+            os.rename(src, dst)
+        except OSError:
+            pass
     except OSError:
         pass
 
