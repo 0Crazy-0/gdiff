@@ -757,8 +757,8 @@ def _exact_project_entry(name: str) -> Path | None:
         return None
     try:
         entries = list(root.iterdir())
-    except OSError:
-        return None
+    except OSError as exc:
+        raise GdiffError(f"Cannot read projects directory {root}: {exc}") from None
     for entry in entries:
         if entry.name == name and entry.is_dir():
             return entry
