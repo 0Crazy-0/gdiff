@@ -504,9 +504,13 @@ def env(monkeypatch: pytest.MonkeyPatch) -> _Env:
         fake.confirms.append(message)
         return fake.answer
 
+    def find_projects(name: str) -> list[str]:
+        return [name] if name == PROJECT_NAME and fake.existing_dir is not None else []
+
     monkeypatch.setattr(git, "ensure_repo", ensure_repo)
     monkeypatch.setattr(git, "project_name", lambda: fake.current)
     monkeypatch.setattr(rules, "list_projects", lambda: fake.projects)
+    monkeypatch.setattr(rules, "find_projects", find_projects)
     monkeypatch.setattr(rules, "existing_project_dir", existing_project_dir)
     monkeypatch.setattr(rules, "existing_project_rule", existing_project_rule)
     monkeypatch.setattr(rules, "open_project_dir", open_project_dir)

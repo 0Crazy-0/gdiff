@@ -1770,6 +1770,12 @@ def test_verify_dir_entry_matches_rejects_mismatch(
 # _remove_dir_contents
 
 
+@pytest.mark.parametrize("bad_fd", [None, -1, True, False, "10"])
+def test_remove_dir_contents_rejects_invalid_fd(bad_fd: object) -> None:
+    with pytest.raises(ValueError, match="Expected a valid directory fd"):
+        rules._remove_dir_contents(bad_fd)  # type: ignore[arg-type]
+
+
 def test_remove_dir_contents_removes_files_symlinks_and_nested_dirs(tmp_path: Path) -> None:
     root = tmp_path / "root"
     sub = root / "sub"
