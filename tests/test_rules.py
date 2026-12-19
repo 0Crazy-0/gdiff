@@ -2467,7 +2467,16 @@ def test_remove_project_by_fd_handles_rmdir_errors(
     )
     monkeypatch.setattr(rules, "_verify_projects_root_matches", lambda *a, **k: None)
     monkeypatch.setattr(rules, "_verify_dir_entry_matches", lambda *a, **k: None)
+    monkeypatch.setattr(rules, "_create_staging_dir_fd", lambda fd: (".gdiff-remove-test", 12))
+    monkeypatch.setattr(rules.os, "rename", lambda *a, **k: None)
+    monkeypatch.setattr(
+        rules.os,
+        "stat",
+        lambda *a, **k: SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=2),
+    )
     monkeypatch.setattr(rules, "_remove_dir_contents", lambda fd: None)
+    monkeypatch.setattr(rules, "_close_fd", lambda fd: None)
+    monkeypatch.setattr(rules, "_rmdir_quietly", lambda *a, **k: None)
 
     monkeypatch.setattr(
         rules.os, "rmdir", lambda name, *, dir_fd: (_ for _ in ()).throw(FileNotFoundError("gone"))
@@ -2483,6 +2492,407 @@ def test_remove_project_by_fd_handles_rmdir_errors(
     with pytest.raises(GdiffError) as excinfo:
         rules._remove_project_by_fd("app", expected)
     assert str(excinfo.value) == f"Cannot remove project directory {project_dir}: busy"
+
+
+@_REQUIRES_DIR_FD
+def test_remove_project_by_fd_preserves_replacement_created_during_contents_removal(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    projects = tmp_path / rules.PROJECTS_DIRNAME
+    project_dir = projects / "app"
+    project_dir.mkdir(parents=True)
+    (project_dir / rules.RULE_FILENAME).write_text("old")
+    real_remove_contents = rules._remove_dir_contents
+
+    def remove_and_recreate(dir_fd: int) -> None:
+        real_remove_contents(dir_fd)
+        project_dir.mkdir()
+        (project_dir / rules.RULE_FILENAME).write_text("new")
+
+    monkeypatch.setattr(rules, "_remove_dir_contents", remove_and_recreate)
+
+    with rules.open_project_dir("app") as target:
+        assert target is not None
+        rules._remove_project_by_fd("app", target)
+
+    assert project_dir.is_dir()
+    assert (project_dir / rules.RULE_FILENAME).read_text() == "new"
+    assert [p.name for p in projects.iterdir()] == ["app"]
+
+
+@_REQUIRES_DIR_FD
+def test_remove_project_by_fd_stops_if_entry_replaced_before_rename(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    projects = tmp_path / rules.PROJECTS_DIRNAME
+    project_dir = projects / "app"
+    project_dir.mkdir(parents=True)
+    (project_dir / rules.RULE_FILENAME).write_text("old")
+    real_rename = os.rename
+
+    def swap_then_rename(
+        src: str, dst: str, *, src_dir_fd: int | None = None, dst_dir_fd: int | None = None
+    ) -> None:
+        if src == "app" and src_dir_fd is not None and dst_dir_fd is not None:
+            backup = projects / "old-app"
+            real_rename(project_dir, backup)
+            project_dir.mkdir()
+            (project_dir / rules.RULE_FILENAME).write_text("replacement")
+        real_rename(src, dst, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
+
+    monkeypatch.setattr(rules.os, "rename", swap_then_rename)
+
+    with rules.open_project_dir("app") as target:
+        assert target is not None
+        with pytest.raises(GdiffError) as excinfo:
+            rules._remove_project_by_fd("app", target)
+
+    assert str(excinfo.value) == "Project 'app' changed while waiting for confirmation."
+    assert project_dir.is_dir()
+    assert (project_dir / rules.RULE_FILENAME).read_text() == "replacement"
+    assert (projects / "old-app" / rules.RULE_FILENAME).read_text() == "old"
+    assert sorted(p.name for p in projects.iterdir()) == ["app", "old-app"]
+
+
+def test_remove_project_by_path_isolates_dir_and_preserves_replacement(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(rules, "_SUPPORTS_DIR_FD", False)
+    projects = tmp_path / rules.PROJECTS_DIRNAME
+    project_dir = projects / "app"
+    project_dir.mkdir(parents=True)
+    (project_dir / rules.RULE_FILENAME).write_text("old")
+    real_rmtree = rules.shutil.rmtree
+
+    def recreate_before_rmtree(path: str | os.PathLike[str]) -> None:
+        assert Path(path) != project_dir
+        project_dir.mkdir()
+        (project_dir / rules.RULE_FILENAME).write_text("new")
+        real_rmtree(path)
+
+    monkeypatch.setattr(rules.shutil, "rmtree", recreate_before_rmtree)
+
+    with rules.open_project_dir("app") as target:
+        assert target is not None
+        assert rules._remove_project_by_path("app", target) == project_dir
+
+    assert project_dir.is_dir()
+    assert (project_dir / rules.RULE_FILENAME).read_text() == "new"
+    assert [p.name for p in projects.iterdir()] == ["app"]
+
+
+def test_remove_project_by_path_stops_if_entry_replaced_before_rename(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(rules, "_SUPPORTS_DIR_FD", False)
+    projects = tmp_path / rules.PROJECTS_DIRNAME
+    project_dir = projects / "app"
+    project_dir.mkdir(parents=True)
+    (project_dir / rules.RULE_FILENAME).write_text("old")
+    real_rename = os.rename
+
+    def swap_then_rename(src: Path, dst: Path) -> None:
+        if src == project_dir:
+            real_rename(project_dir, projects / "old-app")
+            project_dir.mkdir()
+            (project_dir / rules.RULE_FILENAME).write_text("replacement")
+        real_rename(src, dst)
+
+    monkeypatch.setattr(rules.os, "rename", swap_then_rename)
+
+    with rules.open_project_dir("app") as target:
+        assert target is not None
+        with pytest.raises(GdiffError) as excinfo:
+            rules._remove_project_by_path("app", target)
+
+    assert str(excinfo.value) == "Project 'app' changed while waiting for confirmation."
+    assert project_dir.is_dir()
+    assert (project_dir / rules.RULE_FILENAME).read_text() == "replacement"
+    assert (projects / "old-app" / rules.RULE_FILENAME).read_text() == "old"
+    assert sorted(p.name for p in projects.iterdir()) == ["app", "old-app"]
+
+
+def test_remove_project_by_fd_staging_contract(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    project_dir = tmp_path / "app"
+    expected = rules.ProjectTarget(
+        name="app", path=project_dir, dev=1, ino=2, _parent_fd=10, _dir_fd=11
+    )
+    events: list[tuple[object, ...]] = []
+    monkeypatch.setattr(rules, "_verify_projects_root_matches", lambda *a, **k: None)
+    monkeypatch.setattr(rules, "_verify_dir_entry_matches", lambda *a, **k: None)
+    monkeypatch.setattr(rules, "_create_staging_dir_fd", lambda fd: (".gdiff-remove-test", 12))
+    monkeypatch.setattr(
+        rules.os,
+        "rename",
+        lambda src, dst, *, src_dir_fd, dst_dir_fd: events.append(
+            ("rename", src, dst, src_dir_fd, dst_dir_fd)
+        ),
+    )
+    monkeypatch.setattr(
+        rules.os,
+        "stat",
+        lambda path, *, dir_fd, follow_symlinks: (
+            events.append(("stat", path, dir_fd, follow_symlinks))
+            or SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=2)
+        ),
+    )
+    monkeypatch.setattr(rules, "_remove_dir_contents", lambda fd: events.append(("contents", fd)))
+    monkeypatch.setattr(
+        rules.os, "rmdir", lambda name, *, dir_fd: events.append(("rmdir", name, dir_fd))
+    )
+    monkeypatch.setattr(rules, "_close_fd", lambda fd: events.append(("close", fd)))
+    monkeypatch.setattr(
+        rules,
+        "_rmdir_quietly",
+        lambda name, *, dir_fd=None: events.append(("rmdir_quietly", name, dir_fd)),
+    )
+
+    assert rules._remove_project_by_fd("app", expected) == project_dir
+    assert events == [
+        ("rename", "app", "target", 10, 12),
+        ("stat", "target", 12, False),
+        ("contents", 11),
+        ("rmdir", "target", 12),
+        ("close", 12),
+        ("rmdir_quietly", ".gdiff-remove-test", 10),
+    ]
+
+    events.clear()
+    monkeypatch.setattr(
+        rules,
+        "_create_staging_dir_fd",
+        lambda fd: (_ for _ in ()).throw(OSError("no space")),
+    )
+    with pytest.raises(GdiffError) as excinfo:
+        rules._remove_project_by_fd("app", expected)
+    assert str(excinfo.value) == f"Cannot remove project directory {project_dir}: no space"
+    assert events == [("close", None)]
+
+
+def test_remove_project_by_path_staging_and_error_contracts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(rules, "_SUPPORTS_DIR_FD", False)
+    project_dir = tmp_path / rules.PROJECTS_DIRNAME / "app"
+    project_dir.mkdir(parents=True)
+    st = os.lstat(project_dir)
+    expected = rules.ProjectTarget(name="app", path=project_dir, dev=st.st_dev, ino=st.st_ino)
+    stage_dir = project_dir.parent / ".gdiff-remove-test"
+    events: list[tuple[object, ...]] = []
+
+    monkeypatch.setattr(rules, "_create_staging_dir_path", lambda parent: stage_dir)
+    monkeypatch.setattr(
+        rules.os, "rename", lambda src, dst: events.append(("rename", src, dst))
+    )
+    monkeypatch.setattr(rules.os, "lstat", lambda path: st)
+    monkeypatch.setattr(
+        rules,
+        "_rmtree_or_error",
+        lambda target, *, display_path=None: (
+            events.append(("rmtree", target, display_path)) or display_path or target
+        ),
+    )
+    monkeypatch.setattr(
+        rules, "_rmdir_quietly", lambda path, *, dir_fd=None: events.append(("cleanup", path))
+    )
+
+    assert rules._remove_project_by_path("app", expected) == project_dir
+    assert events == [
+        ("rename", project_dir, stage_dir / "target"),
+        ("rmtree", stage_dir / "target", project_dir),
+        ("cleanup", stage_dir),
+    ]
+
+    monkeypatch.setattr(
+        rules.os, "rename", lambda src, dst: (_ for _ in ()).throw(FileNotFoundError("gone"))
+    )
+    with pytest.raises(GdiffError) as excinfo:
+        rules._remove_project_by_path("app", expected)
+    assert str(excinfo.value) == "Project 'app' no longer exists."
+    assert excinfo.value.hint == "Run 'gdiff project list' to see existing projects."
+
+    monkeypatch.setattr(
+        rules.os, "rename", lambda src, dst: (_ for _ in ()).throw(OSError("busy"))
+    )
+    with pytest.raises(GdiffError) as excinfo:
+        rules._remove_project_by_path("app", expected)
+    assert str(excinfo.value) == f"Cannot remove project directory {project_dir}: busy"
+
+    events.clear()
+    monkeypatch.setattr(
+        rules,
+        "_create_staging_dir_path",
+        lambda parent: (_ for _ in ()).throw(OSError("no space")),
+    )
+    with pytest.raises(GdiffError) as excinfo:
+        rules._remove_project_by_path("app", expected)
+    assert str(excinfo.value) == f"Cannot remove project directory {project_dir}: no space"
+    assert events == []
+
+    # Non-directory entry must be rejected before creating a staging directory or renaming.
+    rename_called = False
+    monkeypatch.setattr(
+        rules.os,
+        "lstat",
+        lambda path: SimpleNamespace(st_mode=stat.S_IFLNK | 0o777, st_dev=st.st_dev, st_ino=st.st_ino),
+    )
+    monkeypatch.setattr(
+        rules.os, "rename", lambda src, dst: (_ for _ in ()).throw(AssertionError("should not rename"))
+    )
+    with pytest.raises(GdiffError) as excinfo:
+        rules._remove_project_by_path("app", expected)
+    assert str(excinfo.value) == "Project 'app' changed while waiting for confirmation."
+    assert not rename_called
+
+
+def test_rmtree_or_error_uses_display_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    staged = tmp_path / "staged"
+    public = tmp_path / "public"
+    monkeypatch.setattr(rules.shutil, "rmtree", lambda path: None)
+    assert rules._rmtree_or_error(staged, display_path=public) == public
+
+    monkeypatch.setattr(
+        rules.shutil, "rmtree", lambda path: (_ for _ in ()).throw(OSError("denied"))
+    )
+    with pytest.raises(GdiffError) as excinfo:
+        rules._rmtree_or_error(staged, display_path=public)
+    assert str(excinfo.value) == f"Cannot remove project directory {public}: denied"
+
+
+def test_temp_remove_name_uses_8_random_bytes() -> None:
+    name = rules._temp_remove_name()
+    assert name.startswith(".gdiff-remove-")
+    suffix = name.removeprefix(".gdiff-remove-")
+    assert len(suffix) == 16
+    int(suffix, 16)
+
+
+def test_create_staging_dir_fd_retries_mode_flags_and_cleanup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(rules, "_temp_remove_name", lambda: ".gdiff-remove-test")
+    attempts = 0
+    seen: list[tuple[object, ...]] = []
+
+    def fake_mkdir(name: str, mode: int, *, dir_fd: int) -> None:
+        nonlocal attempts
+        attempts += 1
+        seen.append(("mkdir", name, mode, dir_fd))
+        raise FileExistsError("exists")
+
+    monkeypatch.setattr(rules.os, "mkdir", fake_mkdir)
+    with pytest.raises(OSError) as excinfo:
+        rules._create_staging_dir_fd(10)
+    assert attempts == 16
+    assert excinfo.value.errno == errno.EEXIST
+    assert excinfo.value.strerror == os.strerror(errno.EEXIST)
+    assert all(call == ("mkdir", ".gdiff-remove-test", 0o700, 10) for call in seen)
+
+    attempts = 0
+    seen.clear()
+
+    def succeed_on_second(name: str, mode: int, *, dir_fd: int) -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise FileExistsError("exists")
+
+    monkeypatch.setattr(rules.os, "mkdir", succeed_on_second)
+    monkeypatch.setattr(
+        rules.os,
+        "open",
+        lambda name, flags, *, dir_fd: seen.append(("open", name, flags, dir_fd)) or 99,
+    )
+    assert rules._create_staging_dir_fd(10) == (".gdiff-remove-test", 99)
+    assert attempts == 2
+    assert seen == [
+        (
+            "open",
+            ".gdiff-remove-test",
+            os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+            10,
+        )
+    ]
+
+    seen.clear()
+    monkeypatch.setattr(rules.os, "mkdir", lambda name, mode, *, dir_fd: None)
+    monkeypatch.setattr(
+        rules.os, "open", lambda name, flags, *, dir_fd: (_ for _ in ()).throw(OSError("open fail"))
+    )
+    monkeypatch.setattr(
+        rules,
+        "_rmdir_quietly",
+        lambda name, *, dir_fd=None: seen.append(("rmdir_quietly", name, dir_fd)),
+    )
+    with pytest.raises(OSError, match="open fail"):
+        rules._create_staging_dir_fd(10)
+    assert seen == [("rmdir_quietly", ".gdiff-remove-test", 10)]
+
+
+def test_create_staging_dir_path_retries_mode_and_eexist(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(rules, "_temp_remove_name", lambda: ".gdiff-remove-test")
+    expected_dir = tmp_path / ".gdiff-remove-test"
+    attempts = 0
+    modes: list[int] = []
+
+    def fake_mkdir(path: Path, mode: int) -> None:
+        nonlocal attempts
+        attempts += 1
+        modes.append(mode)
+        assert path == expected_dir
+        raise FileExistsError("exists")
+
+    monkeypatch.setattr(rules.os, "mkdir", fake_mkdir)
+    with pytest.raises(OSError) as excinfo:
+        rules._create_staging_dir_path(tmp_path)
+    assert attempts == 16
+    assert excinfo.value.errno == errno.EEXIST
+    assert excinfo.value.strerror == os.strerror(errno.EEXIST)
+    assert modes == [0o700] * 16
+
+    attempts = 0
+
+    def succeed_on_second(path: Path, mode: int) -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise FileExistsError("exists")
+
+    monkeypatch.setattr(rules.os, "mkdir", succeed_on_second)
+    assert rules._create_staging_dir_path(tmp_path) == expected_dir
+    assert attempts == 2
+
+
+def test_restore_if_absent_fd_uses_dir_fd_and_nofollow(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[tuple[object, ...]] = []
+
+    def fake_stat(name: str, *, dir_fd: int, follow_symlinks: bool) -> None:
+        seen.append(("stat", name, dir_fd, follow_symlinks))
+        raise FileNotFoundError("absent")
+
+    monkeypatch.setattr(rules.os, "stat", fake_stat)
+    monkeypatch.setattr(
+        rules.os,
+        "rename",
+        lambda src, dst, *, src_dir_fd, dst_dir_fd: seen.append(
+            ("rename", src, dst, src_dir_fd, dst_dir_fd)
+        ),
+    )
+
+    rules._restore_if_absent_fd(12, "target", 10, "app")
+    assert seen == [
+        ("stat", "app", 10, False),
+        ("rename", "target", "app", 12, 10),
+    ]
 
 
 def test_remove_project_by_path_deletes_matching_dir(
