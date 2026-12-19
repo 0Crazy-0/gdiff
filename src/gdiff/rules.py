@@ -506,6 +506,8 @@ def _verify_dir_entry_matches(
 
 
 def _remove_dir_contents(dir_fd: int) -> None:
+    if isinstance(dir_fd, bool) or not isinstance(dir_fd, int) or dir_fd < 0:
+        raise ValueError(f"Expected a valid directory fd, got {dir_fd!r}")
     with os.scandir(dir_fd) as it:
         entries = list(it)
     for entry in entries:
