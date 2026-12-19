@@ -278,16 +278,20 @@ def test_run_calls_remove_with_the_project_name(
 
 @pytest.mark.parametrize("name", [None, ""])
 def test_run_remove_without_a_name_raises(name: str | None) -> None:
+    args = _args(action="remove", name=name)
+
     with pytest.raises(GdiffError) as excinfo:
-        project.run(_args(action="remove", name=name))
+        project.run(args)
 
     assert str(excinfo.value) == "Action 'remove' requires a project name."
     assert excinfo.value.hint == "Usage: gdiff project remove <name>"
 
 
 def test_run_without_an_action_raises(actions: list[str]) -> None:
+    args = _args(action=None)
+
     with pytest.raises(GdiffError) as excinfo:
-        project.run(_args(action=None))
+        project.run(args)
 
     assert str(excinfo.value) == f"Command 'project' requires an action: {VALID_ACTIONS}."
     assert actions == []
@@ -295,8 +299,10 @@ def test_run_without_an_action_raises(actions: list[str]) -> None:
 
 @pytest.mark.parametrize("action", ["bogus", "CREATE", ""])
 def test_run_with_an_unknown_action_raises(actions: list[str], action: str) -> None:
+    args = _args(action=action)
+
     with pytest.raises(GdiffError) as excinfo:
-        project.run(_args(action=action))
+        project.run(args)
 
     assert (
         str(excinfo.value)
@@ -309,8 +315,10 @@ def test_run_with_an_unknown_action_raises(actions: list[str], action: str) -> N
 def test_run_rejects_a_name_for_actions_that_do_not_take_one(
     actions: list[str], action: str
 ) -> None:
+    args = _args(action=action, name=PROJECT_NAME)
+
     with pytest.raises(GdiffError) as excinfo:
-        project.run(_args(action=action, name=PROJECT_NAME))
+        project.run(args)
 
     assert str(excinfo.value) == f"Action '{action}' does not accept a project name."
     assert actions == []
