@@ -319,6 +319,7 @@ def write_project_rule(name: str, *, overwrite: bool = True) -> Path:
     """Copy the built-in rule to the project's config directory atomically."""
     if not _is_valid_project_name(name):
         raise GdiffError(f"Invalid project name: '{name}'.")
+    _check_project_dir_case(name)
     target = project_rule_path(name)
     content = _read_default_rule_bytes(target)
     # Directory problems are always a GdiffError, never FileExistsError
@@ -757,6 +758,26 @@ def _project_rule_changed_error(name: str) -> GdiffError:
         f"Project rule for '{name}' changed while waiting for confirmation.",
         hint="Nothing was overwritten. Run 'gdiff project reset' again to review it.",
     )
+
+
+def _check_project_dir_case(name: str) -> None:
+    """Raise GdiffError if a project directory exists differing from name only by case."""
+    root = projects_dir()
+    try:
+        if not root.is_dir():
+            return
+        entries = list(root.iterdir())
+        if any(entry.name == name for entry in entries):
+            return
+        folded = name.casefold()
+        for entry in entries:
+            if entry.name.casefold() == folded and entry.is_dir():
+                raise GdiffError(
+                    f"Project directory '{entry.name}' already exists "
+                    f"with different case than '{name}'."
+                )
+    except OSError as exc:
+        raise GdiffError(f"Cannot read projects directory {root}: {exc}") from None
 
 
 def _exact_project_entry(name: str) -> Path | None:
