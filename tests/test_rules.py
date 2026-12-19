@@ -567,7 +567,9 @@ def test_project_selection_rejects_symlinked_project_dir_and_rule(
     target_rule.write_text("")
     (real_project / rules.RULE_FILENAME).symlink_to(target_rule)
 
-    assert rules.existing_project_dir("linked-rule-12345678") == linked_root / "linked-rule-12345678"
+    assert (
+        rules.existing_project_dir("linked-rule-12345678") == linked_root / "linked-rule-12345678"
+    )
     assert rules.existing_project_rule("linked-rule-12345678") is None
     assert rules.resolve_rule(project="linked-rule-12345678") == user_rule
 
@@ -1896,9 +1898,7 @@ def test_reset_project_rule_by_fd_cleanup_behavior_on_errors(
     assert unlinked == []
 
     monkeypatch.setattr(rules, "_write_temp_rule_fd", lambda *a, **k: "tmp-name")
-    monkeypatch.setattr(
-        rules.os, "replace", lambda *a, **k: (_ for _ in ()).throw(OSError("busy"))
-    )
+    monkeypatch.setattr(rules.os, "replace", lambda *a, **k: (_ for _ in ()).throw(OSError("busy")))
     with pytest.raises(GdiffError):
         rules._reset_project_rule_by_fd("app", expected, b"new")
     assert unlinked == [("tmp-name", 11)]
@@ -2688,9 +2688,7 @@ def test_remove_project_by_path_staging_and_error_contracts(
     events: list[tuple[object, ...]] = []
 
     monkeypatch.setattr(rules, "_create_staging_dir_path", lambda parent: stage_dir)
-    monkeypatch.setattr(
-        rules.os, "rename", lambda src, dst: events.append(("rename", src, dst))
-    )
+    monkeypatch.setattr(rules.os, "rename", lambda src, dst: events.append(("rename", src, dst)))
     monkeypatch.setattr(rules.os, "lstat", lambda path: st)
     monkeypatch.setattr(
         rules,
@@ -2718,9 +2716,7 @@ def test_remove_project_by_path_staging_and_error_contracts(
     assert str(excinfo.value) == "Project 'app' no longer exists."
     assert excinfo.value.hint == "Run 'gdiff project list' to see existing projects."
 
-    monkeypatch.setattr(
-        rules.os, "rename", lambda src, dst: (_ for _ in ()).throw(OSError("busy"))
-    )
+    monkeypatch.setattr(rules.os, "rename", lambda src, dst: (_ for _ in ()).throw(OSError("busy")))
     with pytest.raises(GdiffError) as excinfo:
         rules._remove_project_by_path("app", expected)
     assert str(excinfo.value) == f"Cannot remove project directory {project_dir}: busy"
@@ -2741,10 +2737,14 @@ def test_remove_project_by_path_staging_and_error_contracts(
     monkeypatch.setattr(
         rules.os,
         "lstat",
-        lambda path: SimpleNamespace(st_mode=stat.S_IFLNK | 0o777, st_dev=st.st_dev, st_ino=st.st_ino),
+        lambda path: SimpleNamespace(
+            st_mode=stat.S_IFLNK | 0o777, st_dev=st.st_dev, st_ino=st.st_ino
+        ),
     )
     monkeypatch.setattr(
-        rules.os, "rename", lambda src, dst: (_ for _ in ()).throw(AssertionError("should not rename"))
+        rules.os,
+        "rename",
+        lambda src, dst: (_ for _ in ()).throw(AssertionError("should not rename")),
     )
     with pytest.raises(GdiffError) as excinfo:
         rules._remove_project_by_path("app", expected)

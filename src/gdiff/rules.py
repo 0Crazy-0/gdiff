@@ -263,7 +263,9 @@ def list_projects() -> list[str]:
             return []
         entries = list(root.iterdir())
         return sorted(
-            entry.name for entry in entries if _is_real_dir(entry) and _is_file(entry / RULE_FILENAME)
+            entry.name
+            for entry in entries
+            if _is_real_dir(entry) and _is_file(entry / RULE_FILENAME)
         )
     except OSError as exc:
         raise GdiffError(f"Cannot read projects directory {root}: {exc}") from None
