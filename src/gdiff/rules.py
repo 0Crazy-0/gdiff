@@ -66,6 +66,13 @@ def project_display_name(project_id: str) -> str:
     return match.group(1) if match else project_id
 
 
+def project_label(project_id: str) -> str:
+    """Return the display name unless multiple projects share it, then the full ID."""
+    display = project_display_name(project_id)
+    matches = sum(1 for other in list_projects() if project_display_name(other) == display)
+    return project_id if matches > 1 else display
+
+
 def find_projects(name_or_id: str) -> list[str]:
     """Find matching project IDs: exact ID match first, otherwise match by display name."""
     if not _is_valid_project_name(name_or_id):

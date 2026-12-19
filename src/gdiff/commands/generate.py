@@ -106,7 +106,7 @@ def _success_message(diff_only: bool, using_default: bool, project_used: str | N
     if diff_only:
         return "Diff copied to clipboard"
     if project_used is not None:
-        return f"Diff with rule '{project_used}' copied to clipboard"
+        return f"Diff with rule '{rules.project_label(project_used)}' copied to clipboard"
     if using_default:
         return "Diff with default rule copied to clipboard"
     return "Diff with rule copied to clipboard"
