@@ -99,7 +99,10 @@ def existing_project_rule(name: str) -> Path | None:
     if entry is None:
         return None
     candidate = entry / RULE_FILENAME
-    return candidate if candidate.is_file() else None
+    try:
+        return candidate if candidate.is_file() else None
+    except OSError as exc:
+        raise GdiffError(f"Cannot read rule file {candidate}: {exc}") from None
 
 
 @contextmanager
@@ -234,15 +237,15 @@ def find_projects(name_or_id: str) -> list[str]:
 def list_projects() -> list[str]:
     """Return sorted names of projects that contain a rule.txt."""
     root = projects_dir()
-    if not root.is_dir():
-        return []
     try:
+        if not root.is_dir():
+            return []
         entries = list(root.iterdir())
+        return sorted(
+            entry.name for entry in entries if entry.is_dir() and (entry / RULE_FILENAME).is_file()
+        )
     except OSError as exc:
         raise GdiffError(f"Cannot read projects directory {root}: {exc}") from None
-    return sorted(
-        entry.name for entry in entries if entry.is_dir() and (entry / RULE_FILENAME).is_file()
-    )
 
 
 def default_rule_path() -> Path:
@@ -754,15 +757,15 @@ def _exact_project_entry(name: str) -> Path | None:
     if not _is_valid_project_name(name):
         return None
     root = projects_dir()
-    if not root.is_dir():
-        return None
     try:
+        if not root.is_dir():
+            return None
         entries = list(root.iterdir())
+        for entry in entries:
+            if entry.name == name and entry.is_dir():
+                return entry
     except OSError as exc:
         raise GdiffError(f"Cannot read projects directory {root}: {exc}") from None
-    for entry in entries:
-        if entry.name == name and entry.is_dir():
-            return entry
     return None
 
 
