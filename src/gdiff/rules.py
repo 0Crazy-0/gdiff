@@ -364,7 +364,7 @@ def _reset_project_rule_by_path(name: str, expected: ProjectTarget, content: byt
             if not _matches_regular_file(os.fstat(dst.fileno()), expected):
                 raise _project_rule_changed_error(name)
             dst.seek(0)
-            dst.truncate(0)
+            dst.truncate()
             dst.write(content)
     except FileNotFoundError:
         raise _project_rule_missing_error(name) from None
