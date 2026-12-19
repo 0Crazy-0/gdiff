@@ -91,6 +91,136 @@ def test_existing_user_rule_is_none_when_the_file_is_absent(
     assert rules.existing_user_rule() is None
 
 
+# existing_project_dir
+
+
+def test_existing_project_dir_matches_exact_case_and_ignores_files(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    projects = tmp_path / rules.PROJECTS_DIRNAME
+    target = projects / "MyApp"
+    target.mkdir(parents=True)
+    (projects / "other").mkdir()
+    (projects / "file_only").write_text("not a dir")
+
+    assert rules.existing_project_dir("MyApp") == target
+    assert rules.existing_project_dir("myapp") is None
+    assert rules.existing_project_dir("file_only") is None
+
+
+def test_existing_project_dir_returns_none_when_projects_dir_is_absent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+
+    assert rules.existing_project_dir("app") is None
+
+
+@pytest.mark.parametrize("name", ["", "a/b", "a\\b", ".", ".."])
+def test_existing_project_dir_rejects_invalid_names_without_scanning(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    (tmp_path / rules.PROJECTS_DIRNAME).mkdir()
+
+    def fail_scan(self: Path) -> object:
+        raise AssertionError("should not scan projects directory")
+
+    monkeypatch.setattr(Path, "iterdir", fail_scan)
+
+    assert rules.existing_project_dir(name) is None
+
+
+def test_existing_project_dir_returns_none_on_iterdir_oserror(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    (tmp_path / rules.PROJECTS_DIRNAME).mkdir()
+
+    def fail_scan(self: Path) -> object:
+        raise OSError("permission denied")
+
+    monkeypatch.setattr(Path, "iterdir", fail_scan)
+
+    assert rules.existing_project_dir("app") is None
+
+
+# existing_project_rule
+
+
+def test_existing_project_rule_returns_rule_when_present(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    rule = tmp_path / rules.PROJECTS_DIRNAME / "app" / rules.RULE_FILENAME
+    rule.parent.mkdir(parents=True)
+    rule.write_text(RULE_TEXT)
+
+    assert rules.existing_project_rule("app") == rule
+
+
+def test_existing_project_rule_is_none_when_dir_has_no_rule(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    (tmp_path / rules.PROJECTS_DIRNAME / "app").mkdir(parents=True)
+
+    assert rules.existing_project_rule("app") is None
+
+
+def test_existing_project_rule_is_none_when_project_is_absent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+
+    assert rules.existing_project_rule("app") is None
+
+
+# list_projects
+
+
+def test_list_projects_is_empty_when_projects_dir_is_absent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+
+    assert rules.list_projects() == []
+
+
+def test_list_projects_returns_sorted_dirs_containing_a_rule(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    projects = tmp_path / rules.PROJECTS_DIRNAME
+    for name in ("zeta", "alpha"):
+        rule = projects / name / rules.RULE_FILENAME
+        rule.parent.mkdir(parents=True)
+        rule.write_text(RULE_TEXT)
+    (projects / "empty_dir").mkdir()
+    (projects / "stray_file").write_text("not a dir")
+
+    assert rules.list_projects() == ["alpha", "zeta"]
+
+
+def test_list_projects_wraps_iterdir_oserror(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    projects = tmp_path / rules.PROJECTS_DIRNAME
+    projects.mkdir()
+
+    def fail_scan(self: Path) -> object:
+        raise OSError("permission denied")
+
+    monkeypatch.setattr(Path, "iterdir", fail_scan)
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules.list_projects()
+
+    assert str(excinfo.value) == f"Cannot read projects directory {projects}: permission denied"
+
+
 # default_rule_path
 
 
@@ -380,6 +510,100 @@ def test_write_user_rule_wraps_errors_from_opening_the_source(
         rules.write_user_rule(overwrite=False)
 
     assert str(excinfo.value) == f"Cannot write {paths.target}: permission denied"
+
+
+# write_project_rule
+
+
+def test_write_project_rule_overwrites_by_default(
+    paths: _Paths, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path / "config"))
+    target = rules.project_rule_path("app")
+    target.parent.mkdir(parents=True)
+    target.write_text("an old rule")
+
+    assert rules.write_project_rule("app") == target
+    assert target.read_text() == RULE_TEXT
+
+
+def test_write_project_rule_does_not_replace_when_not_overwriting(
+    paths: _Paths, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path / "config"))
+    target = rules.project_rule_path("app")
+    target.parent.mkdir(parents=True)
+    target.write_text("my own rule")
+
+    with pytest.raises(FileExistsError):
+        rules.write_project_rule("app", overwrite=False)
+
+    assert target.read_text() == "my own rule"
+
+
+@pytest.mark.parametrize("name", ["", "a/b", "a\\b", ".", ".."])
+def test_write_project_rule_rejects_invalid_names(name: str) -> None:
+    with pytest.raises(GdiffError) as excinfo:
+        rules.write_project_rule(name)
+
+    assert str(excinfo.value) == f"Invalid project name: '{name}'."
+
+
+# remove_project
+
+
+def test_remove_project_deletes_the_project_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    target = tmp_path / rules.PROJECTS_DIRNAME / "app"
+    rule = target / rules.RULE_FILENAME
+    rule.parent.mkdir(parents=True)
+    rule.write_text(RULE_TEXT)
+
+    assert rules.remove_project("app") == target
+    assert not target.exists()
+
+
+def test_remove_project_fails_when_project_is_absent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules.remove_project("missing")
+
+    assert str(excinfo.value) == "Project 'missing' not found."
+    assert excinfo.value.hint == "Run 'gdiff project list' to see existing projects."
+
+
+def test_remove_project_wraps_rmtree_oserror(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    target = tmp_path / rules.PROJECTS_DIRNAME / "app"
+    target.mkdir(parents=True)
+
+    def fail_rmtree(path: Path) -> None:
+        raise OSError("busy")
+
+    monkeypatch.setattr(rules.shutil, "rmtree", fail_rmtree)
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules.remove_project("app")
+
+    assert str(excinfo.value) == f"Cannot remove project directory {target}: busy"
+
+
+# _copy_default_rule
+
+
+def test_copy_default_rule_overwrites_by_default(paths: _Paths) -> None:
+    paths.target.parent.mkdir(parents=True)
+    paths.target.write_text("an old rule")
+
+    assert rules._copy_default_rule(paths.target) == paths.target
+    assert paths.target.read_text() == RULE_TEXT
 
 
 class _Paths:
