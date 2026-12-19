@@ -34,6 +34,52 @@ def test_ensure_repo_fails_outside_a_repository(fake_git: _FakeGit, code: int) -
     assert str(excinfo.value) == "Not inside a git repository."
 
 
+# project_name
+
+
+def test_project_name_asks_git_for_the_absolute_common_dir(fake_git: _FakeGit) -> None:
+    fake_git.reply(0, "/repos/my-project/.git\n")
+
+    git.project_name()
+
+    assert fake_git.calls == [("rev-parse", "--path-format=absolute", "--git-common-dir")]
+
+
+def test_project_name_returns_parent_name_for_dot_git_dir(fake_git: _FakeGit) -> None:
+    fake_git.reply(0, "/repos/my-project/.git\n")
+
+    assert git.project_name() == "my-project"
+
+
+@pytest.mark.parametrize(
+    ("out", "expected"),
+    [
+        ("/repos/my-project.git\n", "my-project.git"),
+        ("/repos/my-project/.GIT\n", ".GIT"),  # case-sensitive match against ".git"
+    ],
+)
+def test_project_name_returns_dir_name_when_not_dot_git(
+    fake_git: _FakeGit, out: str, expected: str
+) -> None:
+    fake_git.reply(0, out)
+
+    assert git.project_name() == expected
+
+
+@pytest.mark.parametrize("code", [1, 128])
+def test_project_name_returns_none_outside_a_repository(fake_git: _FakeGit, code: int) -> None:
+    fake_git.reply(code, "/repos/ignored/.git\n")
+
+    assert git.project_name() is None
+
+
+@pytest.mark.parametrize("out", ["", "   \n"])
+def test_project_name_returns_none_when_output_is_empty(fake_git: _FakeGit, out: str) -> None:
+    fake_git.reply(0, out)
+
+    assert git.project_name() is None
+
+
 # has_staged
 
 
