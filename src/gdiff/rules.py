@@ -279,15 +279,16 @@ def resolve_rule(custom: Path | None = None, *, project: str | None = None) -> P
     )
 
 
-def check_rule(path: Path) -> None:
+def check_rule(path: Path, *, is_project: bool = False) -> None:
     try:
         size = path.stat().st_size
     except OSError as exc:
         raise GdiffError(f"Cannot read rule file {path}: {exc}") from None
     if size == 0:
+        reset_cmd = "gdiff project reset" if is_project else "gdiff rule reset"
         raise GdiffError(
             f"Rule file is empty: {path}",
-            hint="Please edit the file or run 'gdiff rule reset' to restore the default rule.",
+            hint=f"Please edit the file or run '{reset_cmd}' to restore the default rule.",
         )
 
 
