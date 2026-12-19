@@ -400,6 +400,20 @@ def test_check_rule_rejects_an_empty_file(tmp_path: Path) -> None:
     )
 
 
+def test_check_rule_rejects_an_empty_project_file(tmp_path: Path) -> None:
+    rule = tmp_path / rules.RULE_FILENAME
+    rule.write_bytes(b"")
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules.check_rule(rule, is_project=True)
+
+    assert str(excinfo.value) == f"Rule file is empty: {rule}"
+    assert (
+        excinfo.value.hint
+        == "Please edit the file or run 'gdiff project reset' to restore the default rule."
+    )
+
+
 def test_check_rule_reports_a_file_it_cannot_stat(tmp_path: Path) -> None:
     rule = tmp_path / "missing.txt"
 
