@@ -22,7 +22,8 @@ _SUPPORTS_DIR_FD = (
     and hasattr(os, "O_NOFOLLOW")
     and os.open in os.supports_dir_fd
     and os.stat in os.supports_dir_fd
-    and os.listdir in os.supports_dir_fd
+    and os.listdir in os.supports_fd
+    and os.scandir in os.supports_fd
     and os.rmdir in os.supports_dir_fd
     and os.unlink in os.supports_dir_fd
 )
