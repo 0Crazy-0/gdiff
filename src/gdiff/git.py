@@ -1,5 +1,6 @@
 import re
 import subprocess
+from pathlib import Path
 
 from gdiff.errors import GdiffError
 
@@ -10,6 +11,18 @@ def ensure_repo() -> None:
     code, _ = _run("rev-parse", "--git-dir")
     if code != 0:
         raise GdiffError("Not inside a git repository.")
+
+
+def project_name() -> str | None:
+    """Return the main repository directory name (worktree-aware), or None outside git."""
+    code, out = _run("rev-parse", "--path-format=absolute", "--git-common-dir")
+    if code != 0:
+        return None
+    raw = out.strip()
+    if not raw:
+        return None
+    common_dir = Path(raw)
+    return common_dir.parent.name if common_dir.name == ".git" else common_dir.name
 
 
 def has_staged() -> bool:

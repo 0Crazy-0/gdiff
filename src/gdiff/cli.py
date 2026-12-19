@@ -5,11 +5,11 @@ from collections.abc import Sequence
 from typing import NoReturn, TextIO
 
 from gdiff import __version__, ui
-from gdiff.commands import generate, message, rule
+from gdiff.commands import generate, message, project, rule
 from gdiff.errors import GdiffError
 
 # Subcommands must be the first argument; anything else goes to `generate`.
-COMMANDS = {"message": message, "rule": rule}
+COMMANDS = {"message": message, "project": project, "rule": rule}
 
 
 def main(argv: Sequence[str] | None = None) -> int:

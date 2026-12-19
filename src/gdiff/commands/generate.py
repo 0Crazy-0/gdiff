@@ -56,12 +56,10 @@ def run(args: argparse.Namespace) -> int:
     # Same order as the bash version: rule problems are reported before git ones
     rule_text = ""
     using_default = False  # pragma: no mutate
+    project_used: str | None = None
 
     if not args.diff_only:
-        rule_path = rules.resolve_rule(args.rule)
-        rules.check_rule(rule_path)
-        rule_text = rules.read_rule(rule_path)
-        using_default = rule_path == rules.default_rule_path()
+        rule_text, using_default, project_used = _load_rule(args.rule)
 
     git.ensure_repo()
     if args.commit is None:
@@ -82,13 +80,33 @@ def run(args: argparse.Namespace) -> int:
         return 0
 
     clipboard.copy(payload)
-    ui.success(_success_message(args.diff_only, using_default))
+    ui.success(_success_message(args.diff_only, using_default, project_used))
     return 0
 
 
-def _success_message(diff_only: bool, using_default: bool) -> str:
+def _load_rule(custom: Path | None) -> tuple[str, bool, str | None]:
+    using_default = False  # pragma: no mutate
+    project_used: str | None = None
+
+    if custom is not None:
+        rule_path = rules.resolve_rule(custom)
+    else:
+        project = git.project_name()
+        rule_path = rules.resolve_rule(project=project)
+        if project is not None and rule_path == rules.project_rule_path(project):
+            project_used = project
+        else:
+            using_default = True
+
+    rules.check_rule(rule_path)
+    return rules.read_rule(rule_path), using_default, project_used
+
+
+def _success_message(diff_only: bool, using_default: bool, project_used: str | None = None) -> str:
     if diff_only:
         return "Diff copied to clipboard"
+    if project_used is not None:
+        return f"Diff with rule '{project_used}' copied to clipboard"
     if using_default:
         return "Diff with default rule copied to clipboard"
     return "Diff with rule copied to clipboard"
