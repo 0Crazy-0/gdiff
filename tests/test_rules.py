@@ -919,13 +919,15 @@ def test_write_project_rule_rejects_case_mismatched_existing_dir_before_reading_
         str(excinfo.value)
         == "Project directory 'MyApp' already exists with different case than 'myapp'."
     )
-    assert not (rules.projects_dir() / "myapp").exists()
+    assert [entry.name for entry in rules.projects_dir().iterdir()] == ["MyApp"]
     assert not (existing / rules.RULE_FILENAME).exists()
 
 
 def test_write_project_rule_ignores_case_mismatched_non_directory_and_other_dirs(
     paths: _Paths, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    if not _is_case_sensitive_dir(tmp_path):
+        pytest.skip("filesystem does not distinguish case variants")
     monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path / "config"))
     projects = rules.projects_dir()
     projects.mkdir(parents=True)
@@ -941,6 +943,8 @@ def test_write_project_rule_ignores_case_mismatched_non_directory_and_other_dirs
 def test_write_project_rule_allows_exact_match_even_when_case_variant_also_exists(
     paths: _Paths, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    if not _is_case_sensitive_dir(tmp_path):
+        pytest.skip("filesystem does not distinguish case variants")
     monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path / "config"))
     projects = rules.projects_dir()
     (projects / "MyApp").mkdir(parents=True)
@@ -3346,3 +3350,14 @@ def _clear_config_environment(monkeypatch: pytest.MonkeyPatch, home: Path) -> No
     for name in ("GDIFF_CONFIG_HOME", "APPDATA", "XDG_CONFIG_HOME"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(Path, "home", lambda: home)
+
+
+def _is_case_sensitive_dir(tmp_path: Path) -> bool:
+    probe_root = tmp_path / ".case-probe"
+    upper = probe_root / "MyApp"
+    upper.mkdir(parents=True)
+    try:
+        return not (probe_root / "myapp").exists()
+    finally:
+        upper.rmdir()
+        probe_root.rmdir()
