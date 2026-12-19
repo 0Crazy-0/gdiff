@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import hashlib
+import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -37,45 +40,60 @@ def test_ensure_repo_fails_outside_a_repository(fake_git: _FakeGit, code: int) -
 # project_name
 
 
-def test_project_name_asks_git_for_the_absolute_common_dir(fake_git: _FakeGit) -> None:
-    fake_git.reply(0, "/repos/my-project/.git\n")
+def test_project_name_asks_git_for_the_absolute_common_dir(
+    fake_git_bytes: _FakeGitBytes,
+) -> None:
+    fake_git_bytes.reply(0, b"/repos/my-project/.git\n")
 
     git.project_name()
 
-    assert fake_git.calls == [("rev-parse", "--path-format=absolute", "--git-common-dir")]
+    assert fake_git_bytes.calls == [("rev-parse", "--path-format=absolute", "--git-common-dir")]
 
 
-def test_project_name_returns_parent_name_for_dot_git_dir(fake_git: _FakeGit) -> None:
-    fake_git.reply(0, "/repos/my-project/.git\n")
+def _expected_id(raw_common_dir: bytes | str, name: str) -> str:
+    raw = raw_common_dir if isinstance(raw_common_dir, bytes) else raw_common_dir.encode("utf-8")
+    resolved = Path(os.fsdecode(raw)).resolve()
+    digest = hashlib.sha256(os.fsencode(resolved)).hexdigest()[:8]
+    return f"{name}-{digest}"
 
-    assert git.project_name() == "my-project"
+
+def test_project_name_returns_parent_name_with_hash_for_dot_git_dir(
+    fake_git_bytes: _FakeGitBytes,
+) -> None:
+    fake_git_bytes.reply(0, b"/repos/my-project/.git\n")
+
+    assert git.project_name() == _expected_id(b"/repos/my-project/.git", "my-project")
 
 
 @pytest.mark.parametrize(
-    ("out", "expected"),
+    ("out", "expected_name"),
     [
-        ("/repos/my-project.git\n", "my-project.git"),
-        ("/repos/my-project/.GIT\n", ".GIT"),  # case-sensitive match against ".git"
+        (b"/repos/my-project.git\n", "my-project.git"),
+        (b"/repos/my-project/.GIT\n", ".GIT"),  # case-sensitive match against ".git"
     ],
 )
-def test_project_name_returns_dir_name_when_not_dot_git(
-    fake_git: _FakeGit, out: str, expected: str
+def test_project_name_returns_dir_name_with_hash_when_not_dot_git(
+    fake_git_bytes: _FakeGitBytes, out: bytes, expected_name: str
 ) -> None:
-    fake_git.reply(0, out)
+    fake_git_bytes.reply(0, out)
 
-    assert git.project_name() == expected
+    assert git.project_name() == _expected_id(out.strip(), expected_name)
 
 
 @pytest.mark.parametrize("code", [1, 128])
-def test_project_name_returns_none_outside_a_repository(fake_git: _FakeGit, code: int) -> None:
-    fake_git.reply(code, "/repos/ignored/.git\n")
+def test_project_name_returns_none_outside_a_repository(
+    fake_git_bytes: _FakeGitBytes, code: int
+) -> None:
+    fake_git_bytes.reply(code, b"/repos/ignored/.git\n")
 
     assert git.project_name() is None
 
 
-@pytest.mark.parametrize("out", ["", "   \n"])
-def test_project_name_returns_none_when_output_is_empty(fake_git: _FakeGit, out: str) -> None:
-    fake_git.reply(0, out)
+@pytest.mark.parametrize("out", [b"", b"   \n"])
+def test_project_name_returns_none_when_output_is_empty(
+    fake_git_bytes: _FakeGitBytes, out: bytes
+) -> None:
+    fake_git_bytes.reply(0, out)
 
     assert git.project_name() is None
 
@@ -251,6 +269,42 @@ def test_commit_message_with_info_only_trims_trailing_newlines_of_the_header(
     result = git.commit_message(COMMIT_HASH, with_info=True)
 
     assert result == f"{expected_header}\n\nsubject\n"
+
+
+# _run_bytes
+
+
+def test_run_bytes_calls_git_with_the_given_arguments(
+    fake_subprocess: _FakeSubprocess,
+) -> None:
+    git._run_bytes("rev-parse", "--git-dir")
+
+    assert fake_subprocess.commands == [["git", "rev-parse", "--git-dir"]]
+
+
+def test_run_bytes_captures_output_and_does_not_raise_on_failure(
+    fake_subprocess: _FakeSubprocess,
+) -> None:
+    git._run_bytes("status")
+
+    assert fake_subprocess.kwargs == [{"capture_output": True, "check": False}]
+
+
+def test_run_bytes_returns_exit_code_and_raw_stdout(fake_subprocess: _FakeSubprocess) -> None:
+    fake_subprocess.result = SimpleNamespace(returncode=3, stdout=b"ok \xff\xfe\r\n")
+
+    assert git._run_bytes("status") == (3, b"ok \xff\xfe\r\n")
+
+
+def test_run_bytes_reports_a_missing_git(fake_subprocess: _FakeSubprocess) -> None:
+    fake_subprocess.error = FileNotFoundError("git")
+
+    with pytest.raises(GdiffError) as excinfo:
+        git._run_bytes("status")
+
+    assert str(excinfo.value) == "git is not installed."
+    assert excinfo.value.__cause__ is None
+    assert excinfo.value.__suppress_context__ is True
 
 
 # _run
@@ -506,10 +560,34 @@ class _FakeSubprocess:
         return self.result
 
 
+class _FakeGitBytes:
+    """Stands in for git._run_bytes: records each call and answers from a queue."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[object, ...]] = []
+        self.replies: list[tuple[int, bytes]] = []
+
+    def reply(self, code: int, out: bytes = b"") -> None:
+        self.replies.append((code, out))
+
+    def __call__(self, *args: object) -> tuple[int, bytes]:
+        self.calls.append(args)
+        if not self.replies:
+            raise AssertionError(f"unexpected git call: {args}")
+        return self.replies.pop(0)
+
+
 @pytest.fixture
 def fake_git(monkeypatch: pytest.MonkeyPatch) -> _FakeGit:
     fake = _FakeGit()
     monkeypatch.setattr(git, "_run", fake)
+    return fake
+
+
+@pytest.fixture
+def fake_git_bytes(monkeypatch: pytest.MonkeyPatch) -> _FakeGitBytes:
+    fake = _FakeGitBytes()
+    monkeypatch.setattr(git, "_run_bytes", fake)
     return fake
 
 
