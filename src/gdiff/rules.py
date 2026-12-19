@@ -194,8 +194,11 @@ def open_project_rule(name: str) -> Iterator[ProjectTarget | None]:
         if parent_fd is None or dir_fd is None:
             yield None
             return
+        flags = os.O_RDONLY | os.O_NOFOLLOW
+        if hasattr(os, "O_NONBLOCK"):
+            flags |= os.O_NONBLOCK
         try:
-            file_fd = os.open(RULE_FILENAME, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
+            file_fd = os.open(RULE_FILENAME, flags, dir_fd=dir_fd)
             file_stat = os.fstat(file_fd)
             dir_stat = os.fstat(dir_fd)
         except OSError:
