@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import hashlib
+import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -45,25 +48,31 @@ def test_project_name_asks_git_for_the_absolute_common_dir(fake_git: _FakeGit) -
     assert fake_git.calls == [("rev-parse", "--path-format=absolute", "--git-common-dir")]
 
 
-def test_project_name_returns_parent_name_for_dot_git_dir(fake_git: _FakeGit) -> None:
+def _expected_id(raw_common_dir: str, name: str) -> str:
+    resolved = Path(raw_common_dir).resolve()
+    digest = hashlib.sha256(os.path.normcase(str(resolved)).encode("utf-8")).hexdigest()[:8]
+    return f"{name}-{digest}"
+
+
+def test_project_name_returns_parent_name_with_hash_for_dot_git_dir(fake_git: _FakeGit) -> None:
     fake_git.reply(0, "/repos/my-project/.git\n")
 
-    assert git.project_name() == "my-project"
+    assert git.project_name() == _expected_id("/repos/my-project/.git", "my-project")
 
 
 @pytest.mark.parametrize(
-    ("out", "expected"),
+    ("out", "expected_name"),
     [
         ("/repos/my-project.git\n", "my-project.git"),
         ("/repos/my-project/.GIT\n", ".GIT"),  # case-sensitive match against ".git"
     ],
 )
-def test_project_name_returns_dir_name_when_not_dot_git(
-    fake_git: _FakeGit, out: str, expected: str
+def test_project_name_returns_dir_name_with_hash_when_not_dot_git(
+    fake_git: _FakeGit, out: str, expected_name: str
 ) -> None:
     fake_git.reply(0, out)
 
-    assert git.project_name() == expected
+    assert git.project_name() == _expected_id(out.strip(), expected_name)
 
 
 @pytest.mark.parametrize("code", [1, 128])
