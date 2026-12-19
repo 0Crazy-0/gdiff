@@ -1570,6 +1570,21 @@ def test_reset_project_rule_passes_expected_path_to_read_default_rule_bytes(
 
 
 @_REQUIRES_DIR_FD
+def test_open_project_rule_rejects_fifo_without_blocking(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("os.mkfifo is not available on this platform")
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    rule_path = tmp_path / rules.PROJECTS_DIRNAME / "app" / rules.RULE_FILENAME
+    rule_path.parent.mkdir(parents=True)
+    os.mkfifo(rule_path)
+
+    with rules.open_project_rule("app") as target:
+        assert target is None
+
+
+@_REQUIRES_DIR_FD
 def test_reset_project_rule_by_fd_overwrites_and_truncates(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
