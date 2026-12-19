@@ -13,6 +13,11 @@ from gdiff.errors import GdiffError
 
 RULE_TEXT = "Write a short commit message in the imperative mood.\n"
 
+_REQUIRES_DIR_FD = pytest.mark.skipif(
+    not rules._SUPPORTS_DIR_FD,
+    reason="directory FDs are not supported on this platform",
+)
+
 
 # config_dir
 
@@ -1026,6 +1031,7 @@ def test_write_project_rule_dispatches_to_path_backend_without_dir_fd(
 # _write_project_rule_by_fd
 
 
+@_REQUIRES_DIR_FD
 def test_write_project_rule_by_fd_overwrites_atomically(tmp_path: Path) -> None:
     target = tmp_path / rules.RULE_FILENAME
     target.write_bytes(b"old rule")
@@ -1037,6 +1043,7 @@ def test_write_project_rule_by_fd_overwrites_atomically(tmp_path: Path) -> None:
     assert [p.name for p in tmp_path.iterdir()] == [rules.RULE_FILENAME]
 
 
+@_REQUIRES_DIR_FD
 def test_write_project_rule_by_fd_creates_exclusively_and_cleans_temp(tmp_path: Path) -> None:
     target = tmp_path / rules.RULE_FILENAME
 
@@ -1053,6 +1060,7 @@ def test_write_project_rule_by_fd_creates_exclusively_and_cleans_temp(tmp_path: 
     assert [p.name for p in tmp_path.iterdir()] == [rules.RULE_FILENAME]
 
 
+@_REQUIRES_DIR_FD
 def test_write_project_rule_by_fd_wraps_errors_and_cleans_up(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1094,6 +1102,7 @@ def test_write_project_rule_by_fd_wraps_errors_and_cleans_up(
     assert closed == [10]
 
 
+@_REQUIRES_DIR_FD
 def test_write_project_rule_by_fd_does_not_unlink_when_temp_fails(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1117,6 +1126,7 @@ def test_write_project_rule_by_fd_does_not_unlink_when_temp_fails(
     assert closed == [10]
 
 
+@_REQUIRES_DIR_FD
 def test_write_project_rule_by_fd_closes_none_when_open_fails(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1139,6 +1149,7 @@ def test_write_project_rule_by_fd_closes_none_when_open_fails(
     assert closed == [None]
 
 
+@_REQUIRES_DIR_FD
 def test_write_project_rule_by_fd_does_not_unlink_after_replace(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1158,6 +1169,7 @@ def test_write_project_rule_by_fd_does_not_unlink_after_replace(
     assert closed == [10]
 
 
+@_REQUIRES_DIR_FD
 def test_write_project_rule_by_fd_opens_dir_with_odirectory(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1194,6 +1206,7 @@ def test_write_project_rule_by_fd_opens_dir_with_odirectory(
     assert seen_replace == [("tmp-name", rules.RULE_FILENAME, 10, 10)]
 
 
+@_REQUIRES_DIR_FD
 @pytest.mark.parametrize("err", [errno.EPERM, errno.EOPNOTSUPP, errno.ENOSYS, errno.EINVAL])
 def test_write_project_rule_by_fd_falls_back_when_hard_links_unsupported(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, err: int
@@ -1218,6 +1231,7 @@ def test_write_project_rule_by_fd_falls_back_when_hard_links_unsupported(
     assert [p.name for p in tmp_path.iterdir()] == [rules.RULE_FILENAME]
 
 
+@_REQUIRES_DIR_FD
 def test_write_project_rule_by_fd_passes_dir_fd_and_content_to_fallback(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1240,6 +1254,7 @@ def test_write_project_rule_by_fd_passes_dir_fd_and_content_to_fallback(
     assert calls == [(10, b"data")]
 
 
+@_REQUIRES_DIR_FD
 def test_write_project_rule_by_fd_does_not_fall_back_on_unrelated_link_error(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1554,11 +1569,11 @@ def test_reset_project_rule_passes_expected_path_to_read_default_rule_bytes(
     assert seen == [rule_path]
 
 
+@_REQUIRES_DIR_FD
 def test_reset_project_rule_by_fd_overwrites_and_truncates(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
-    monkeypatch.setattr(rules, "_SUPPORTS_DIR_FD", True)
     rule_path = tmp_path / rules.PROJECTS_DIRNAME / "app" / rules.RULE_FILENAME
     rule_path.parent.mkdir(parents=True)
     rule_path.write_bytes(b"a much longer previous rule content")
@@ -1574,11 +1589,11 @@ def test_reset_project_rule_by_fd_overwrites_and_truncates(
     assert rule_path.read_bytes() == b"short"
 
 
+@_REQUIRES_DIR_FD
 def test_reset_project_rule_by_fd_writes_fsyncs_and_replaces_atomically(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
-    monkeypatch.setattr(rules, "_SUPPORTS_DIR_FD", True)
     rule_path = tmp_path / rules.PROJECTS_DIRNAME / "app" / rules.RULE_FILENAME
     rule_path.parent.mkdir(parents=True)
     rule_path.write_bytes(b"old")
@@ -1745,11 +1760,11 @@ def test_reset_project_rule_by_fd_rejects_changed_or_unlinked_file(
     assert str(excinfo.value) == "Project rule for 'app' changed while waiting for confirmation."
 
 
+@_REQUIRES_DIR_FD
 def test_reset_project_rule_by_fd_preserves_live_rule_on_write_error(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
-    monkeypatch.setattr(rules, "_SUPPORTS_DIR_FD", True)
     rule_path = tmp_path / rules.PROJECTS_DIRNAME / "app" / rules.RULE_FILENAME
     rule_path.parent.mkdir(parents=True)
     rule_path.write_bytes(b"original content")
@@ -2359,11 +2374,11 @@ def test_remove_project_dispatches_by_fd_support(
     assert called == [(expected_backend, "app", expected)]
 
 
+@_REQUIRES_DIR_FD
 def test_remove_project_by_fd_deletes_nested_contents_and_dir(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
-    monkeypatch.setattr(rules, "_SUPPORTS_DIR_FD", True)
     project_dir = tmp_path / rules.PROJECTS_DIRNAME / "app"
     nested = project_dir / "nested" / "deep"
     nested.mkdir(parents=True)
@@ -2562,6 +2577,7 @@ def test_close_fd_handles_none_valid_and_oserror(monkeypatch: pytest.MonkeyPatch
 # _open_exact_project_dir_fd
 
 
+@_REQUIRES_DIR_FD
 def test_open_exact_project_dir_fd_matches_exact_case(tmp_path: Path) -> None:
     projects = tmp_path / "projects"
     (projects / "MyApp").mkdir(parents=True)
@@ -2577,6 +2593,7 @@ def test_open_exact_project_dir_fd_matches_exact_case(tmp_path: Path) -> None:
     assert rules._open_exact_project_dir_fd(projects, "myapp") == (None, None)
 
 
+@_REQUIRES_DIR_FD
 def test_open_exact_project_dir_fd_uses_expected_flags_and_closes_on_error(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -2601,6 +2618,7 @@ def test_open_exact_project_dir_fd_uses_expected_flags_and_closes_on_error(
     assert closed == [10]
 
 
+@_REQUIRES_DIR_FD
 def test_open_exact_project_dir_fd_closes_parent_when_name_absent(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -2613,6 +2631,7 @@ def test_open_exact_project_dir_fd_closes_parent_when_name_absent(
     assert closed == [10]
 
 
+@_REQUIRES_DIR_FD
 def test_open_exact_project_dir_fd_closes_none_when_opening_root_fails(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -2629,6 +2648,7 @@ def test_open_exact_project_dir_fd_closes_none_when_opening_root_fails(
 # _verify_projects_root_matches
 
 
+@_REQUIRES_DIR_FD
 def test_verify_projects_root_matches_succeeds_on_same_dir(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -2843,6 +2863,7 @@ def test_remove_dir_contents_accepts_fd_zero(monkeypatch: pytest.MonkeyPatch) ->
     assert seen == [0]
 
 
+@_REQUIRES_DIR_FD
 def test_remove_dir_contents_removes_files_symlinks_and_nested_dirs(tmp_path: Path) -> None:
     root = tmp_path / "root"
     sub = root / "sub"
@@ -2864,6 +2885,7 @@ def test_remove_dir_contents_removes_files_symlinks_and_nested_dirs(tmp_path: Pa
     assert (outside_dir / "keep.txt").read_text() == "keep"
 
 
+@_REQUIRES_DIR_FD
 def test_remove_dir_contents_closes_child_fd_on_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2963,6 +2985,7 @@ def test_temp_rule_name_uses_8_random_bytes(monkeypatch: pytest.MonkeyPatch) -> 
 # _write_temp_rule_fd
 
 
+@_REQUIRES_DIR_FD
 def test_write_temp_rule_fd_sets_flags_default_mode_and_binary(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2991,6 +3014,7 @@ def test_write_temp_rule_fd_sets_flags_default_mode_and_binary(
     assert closed == [42]
 
 
+@_REQUIRES_DIR_FD
 def test_write_temp_rule_fd_retries_and_raises_eexist_after_16_attempts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -3028,6 +3052,7 @@ def test_write_temp_rule_fd_retries_and_raises_eexist_after_16_attempts(
     assert excinfo.value.strerror == os.strerror(errno.EEXIST)
 
 
+@_REQUIRES_DIR_FD
 def test_write_temp_rule_fd_cleans_up_respecting_closed_state(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -3169,6 +3194,7 @@ def test_write_temp_rule_path_cleans_up_respecting_closed_state(
 # _write_rule_exclusive_fd
 
 
+@_REQUIRES_DIR_FD
 def test_write_rule_exclusive_fd_sets_flags_default_mode_and_binary(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -3200,6 +3226,7 @@ def test_write_rule_exclusive_fd_sets_flags_default_mode_and_binary(
     assert closed == [42]
 
 
+@_REQUIRES_DIR_FD
 def test_write_rule_exclusive_fd_cleans_up_respecting_closed_state(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
