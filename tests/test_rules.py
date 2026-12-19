@@ -500,8 +500,82 @@ def test_is_dir_and_is_file_return_false_when_missing(tmp_path: Path) -> None:
 
     assert rules._is_dir(missing) is False
     assert rules._is_dir(not_a_dir / "child") is False
+    assert rules._is_real_dir(missing) is False
+    assert rules._is_real_dir(not_a_dir / "child") is False
     assert rules._is_file(missing) is False
     assert rules._is_file(not_a_dir / "child") is False
+
+
+def test_is_real_dir_and_is_file_do_not_follow_symlinks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls: list[tuple[Path, object]] = []
+    real_stat = Path.stat
+
+    def record_stat(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        calls.append((self, follow_symlinks))
+        return real_stat(self, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", record_stat)
+
+    directory = tmp_path / "dir"
+    directory.mkdir()
+    file_path = tmp_path / "file.txt"
+    file_path.write_text("x")
+
+    assert rules._is_real_dir(directory) is True
+    assert rules._is_file(file_path) is True
+    assert calls == [(directory, False), (file_path, False)]
+    assert all(follow is False for _, follow in calls)
+
+
+def test_project_selection_rejects_symlinked_project_dir_and_rule(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _clear_config_environment(monkeypatch, tmp_path / "home")
+    config = tmp_path / "config"
+    real_projects = tmp_path / "real-projects"
+    real_projects.mkdir()
+    linked_root = config / rules.PROJECTS_DIRNAME
+    config.mkdir()
+    linked_root.symlink_to(real_projects)
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(config))
+
+    user_rule = config / rules.RULE_FILENAME
+    user_rule.write_text(RULE_TEXT)
+
+    # Symlinked project directory is ignored by dir/rule/list/case checks
+    target_dir = tmp_path / "target-dir"
+    target_dir.mkdir()
+    (target_dir / rules.RULE_FILENAME).write_text("")
+    (real_projects / "linked-dir-12345678").symlink_to(target_dir)
+
+    assert rules.existing_project_dir("linked-dir-12345678") is None
+    assert rules.existing_project_rule("linked-dir-12345678") is None
+    assert rules.resolve_rule(project="linked-dir-12345678") == user_rule
+    rules._check_project_dir_case("LINKED-DIR-12345678")
+
+    # Symlinked rule.txt inside a real project directory is ignored
+    real_project = real_projects / "linked-rule-12345678"
+    real_project.mkdir()
+    target_rule = tmp_path / "empty.txt"
+    target_rule.write_text("")
+    (real_project / rules.RULE_FILENAME).symlink_to(target_rule)
+
+    assert rules.existing_project_dir("linked-rule-12345678") == linked_root / "linked-rule-12345678"
+    assert rules.existing_project_rule("linked-rule-12345678") is None
+    assert rules.resolve_rule(project="linked-rule-12345678") == user_rule
+
+    # Valid project under a symlinked projects root is still found
+    valid_project = real_projects / "valid-12345678"
+    valid_project.mkdir()
+    (valid_project / rules.RULE_FILENAME).write_text(RULE_TEXT)
+    assert rules.list_projects() == ["valid-12345678"]
+    assert rules.existing_project_rule("valid-12345678") == (
+        linked_root / "valid-12345678" / rules.RULE_FILENAME
+    )
+    with pytest.raises(GdiffError, match="different case"):
+        rules._check_project_dir_case("VALID-12345678")
 
 
 def test_resolve_rule_fails_when_project_rule_metadata_cannot_be_read(
