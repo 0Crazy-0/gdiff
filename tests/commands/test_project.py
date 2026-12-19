@@ -95,9 +95,14 @@ def test_create_writes_the_rule_without_overwriting(
 
 
 def test_create_leaves_a_rule_created_in_the_meantime_untouched(
-    env: _Env, capsys: pytest.CaptureFixture[str]
+    env: _Env, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    env.write_error = FileExistsError()
+    def create_meanwhile(name: str, *, overwrite: bool) -> Path:
+        env.writes.append((name, overwrite))
+        env.existing_rule = env.rule_path
+        raise FileExistsError()
+
+    monkeypatch.setattr(rules, "write_project_rule", create_meanwhile)
 
     project.run_create()
 
@@ -105,6 +110,19 @@ def test_create_leaves_a_rule_created_in_the_meantime_untouched(
     assert capsys.readouterr().out == (
         f"A project rule for '{PROJECT_NAME}' already exists at "
         f"{env.rule_path} (left untouched).\n"
+    )
+
+
+def test_create_fails_when_destination_is_blocked(env: _Env) -> None:
+    env.write_error = FileExistsError()
+
+    with pytest.raises(GdiffError) as excinfo:
+        project.run_create()
+
+    assert env.writes == [(PROJECT_NAME, False)]
+    assert str(excinfo.value) == (
+        f"Cannot create project rule for '{PROJECT_NAME}': destination {env.rule_path} "
+        "is blocked by an existing non-rule entry."
     )
 
 
