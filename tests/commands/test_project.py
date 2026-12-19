@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -196,7 +197,7 @@ def test_reset_overwrites_an_existing_rule_when_confirmed(
 
     project.run_reset()
 
-    assert env.writes == [(PROJECT_NAME, True)]
+    assert env.resets == [(PROJECT_NAME, env.expected_rule)]
     assert capsys.readouterr().out == (
         f"✓ Reset the rule for '{PROJECT_NAME}' to the built-in default at {env.rule_path}\n"
     )
@@ -210,7 +211,7 @@ def test_reset_is_cancelled_when_declined(
 
     project.run_reset()
 
-    assert env.writes == []
+    assert env.resets == []
     assert capsys.readouterr().out == "Operation cancelled.\n"
 
 
@@ -236,7 +237,7 @@ def test_remove_asks_and_deletes_when_confirmed(
     project.run_remove(PROJECT_NAME)
 
     assert env.confirms == [f"Remove project '{PROJECT_NAME}' ({env.existing_dir})?"]
-    assert env.removed == [PROJECT_NAME]
+    assert env.removed == [(PROJECT_NAME, env.expected_dir)]
     assert capsys.readouterr().out == f"✓ Removed project '{PROJECT_NAME}'\n"
 
 
@@ -340,6 +341,96 @@ def test_require_project_name_fails_when_git_returns_no_name(
     assert str(excinfo.value) == "Could not determine the repository project name."
 
 
+def test_remove_refuses_to_delete_a_replacement_created_during_prompt(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    config = tmp_path / "config"
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(config))
+    default_rule = tmp_path / "default.txt"
+    default_rule.write_text("default rule\n", encoding="utf-8")
+    monkeypatch.setattr(rules, "default_rule_path", lambda: default_rule)
+
+    rules.write_project_rule(PROJECT_NAME, overwrite=False)
+    rule_path = rules.project_rule_path(PROJECT_NAME)
+    rule_path.write_text("original rule\n", encoding="utf-8")
+
+    def confirm_after_replace(message: str) -> bool:
+        rules.remove_project(PROJECT_NAME)
+        rules.write_project_rule(PROJECT_NAME, overwrite=False)
+        rule_path.write_text("replacement custom rule\n", encoding="utf-8")
+        return True
+
+    monkeypatch.setattr(ui, "confirm", confirm_after_replace)
+
+    with pytest.raises(GdiffError) as excinfo:
+        project.run_remove(PROJECT_NAME)
+
+    assert str(excinfo.value) == f"Project '{PROJECT_NAME}' changed while waiting for confirmation."
+    assert rule_path.read_text(encoding="utf-8") == "replacement custom rule\n"
+    assert rules.resolve_rule(project=PROJECT_NAME) == rule_path
+
+
+def test_reset_refuses_to_recreate_a_project_removed_during_prompt(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    config = tmp_path / "config"
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(config))
+    default_rule = tmp_path / "default.txt"
+    default_rule.write_text("default rule\n", encoding="utf-8")
+    monkeypatch.setattr(rules, "default_rule_path", lambda: default_rule)
+    monkeypatch.setattr(git, "ensure_repo", lambda: None)
+    monkeypatch.setattr(git, "project_name", lambda: PROJECT_NAME)
+
+    rules.write_project_rule(PROJECT_NAME, overwrite=False)
+    rule_path = rules.project_rule_path(PROJECT_NAME)
+
+    def confirm_after_remove(message: str) -> bool:
+        rules.remove_project(PROJECT_NAME)
+        return True
+
+    monkeypatch.setattr(ui, "confirm", confirm_after_remove)
+
+    with pytest.raises(GdiffError) as excinfo:
+        project.run_reset()
+
+    assert str(excinfo.value) == f"Project rule for '{PROJECT_NAME}' no longer exists."
+    assert not rule_path.exists()
+    assert not rule_path.parent.exists()
+
+
+def test_reset_refuses_to_overwrite_a_replacement_created_during_prompt(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    config = tmp_path / "config"
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(config))
+    default_rule = tmp_path / "default.txt"
+    default_rule.write_text("default rule\n", encoding="utf-8")
+    monkeypatch.setattr(rules, "default_rule_path", lambda: default_rule)
+    monkeypatch.setattr(git, "ensure_repo", lambda: None)
+    monkeypatch.setattr(git, "project_name", lambda: PROJECT_NAME)
+
+    rules.write_project_rule(PROJECT_NAME, overwrite=False)
+    rule_path = rules.project_rule_path(PROJECT_NAME)
+    rule_path.write_text("original rule\n", encoding="utf-8")
+
+    def confirm_after_replace(message: str) -> bool:
+        rules.remove_project(PROJECT_NAME)
+        rules.write_project_rule(PROJECT_NAME, overwrite=False)
+        rule_path.write_text("replacement custom rule\n", encoding="utf-8")
+        return True
+
+    monkeypatch.setattr(ui, "confirm", confirm_after_replace)
+
+    with pytest.raises(GdiffError) as excinfo:
+        project.run_reset()
+
+    assert (
+        str(excinfo.value)
+        == f"Project rule for '{PROJECT_NAME}' changed while waiting for confirmation."
+    )
+    assert rule_path.read_text(encoding="utf-8") == "replacement custom rule\n"
+
+
 class _Env:
     """What the fake git, rules and prompt saw and what they should answer."""
 
@@ -352,7 +443,10 @@ class _Env:
         self.rule_path = Path("config") / "projects" / PROJECT_NAME / "rule.txt"
         self.write_error: Exception | None = None
         self.writes: list[tuple[str, bool]] = []
-        self.removed: list[str] = []
+        self.resets: list[tuple[str, rules.ProjectTarget]] = []
+        self.removed: list[tuple[str, rules.ProjectTarget | None]] = []
+        self.expected_dir: rules.ProjectTarget | None = None
+        self.expected_rule: rules.ProjectTarget | None = None
         self.answer = True
         self.confirms: list[str] = []
 
@@ -383,12 +477,39 @@ def env(monkeypatch: pytest.MonkeyPatch) -> _Env:
     def existing_project_rule(name: str) -> Path | None:
         return fake.existing_rule if name == PROJECT_NAME else None
 
+    @contextmanager
+    def open_project_dir(name: str) -> Iterator[rules.ProjectTarget | None]:
+        if name != PROJECT_NAME or fake.existing_dir is None:
+            yield None
+            return
+        fake.expected_dir = rules.ProjectTarget(name=name, path=fake.existing_dir, dev=1, ino=2)
+        yield fake.expected_dir
+
+    @contextmanager
+    def open_project_rule(name: str) -> Iterator[rules.ProjectTarget | None]:
+        if name != PROJECT_NAME or fake.existing_rule is None:
+            yield None
+            return
+        fake.expected_rule = rules.ProjectTarget(
+            name=name,
+            path=fake.existing_rule,
+            dev=1,
+            ino=3,
+            dir_dev=1,
+            dir_ino=2,
+        )
+        yield fake.expected_rule
+
+    def reset_project_rule(name: str, *, expected: rules.ProjectTarget) -> Path:
+        fake.resets.append((name, expected))
+        return fake.rule_path
+
     def project_rule_path(name: str) -> Path:
         assert name == PROJECT_NAME
         return fake.rule_path
 
-    def remove_project(name: str) -> Path:
-        fake.removed.append(name)
+    def remove_project(name: str, *, expected: rules.ProjectTarget | None = None) -> Path:
+        fake.removed.append((name, expected))
         return fake.existing_dir or Path("projects") / name
 
     def confirm(message: str) -> bool:
@@ -400,8 +521,11 @@ def env(monkeypatch: pytest.MonkeyPatch) -> _Env:
     monkeypatch.setattr(rules, "list_projects", lambda: fake.projects)
     monkeypatch.setattr(rules, "existing_project_dir", existing_project_dir)
     monkeypatch.setattr(rules, "existing_project_rule", existing_project_rule)
+    monkeypatch.setattr(rules, "open_project_dir", open_project_dir)
+    monkeypatch.setattr(rules, "open_project_rule", open_project_rule)
     monkeypatch.setattr(rules, "project_rule_path", project_rule_path)
     monkeypatch.setattr(rules, "write_project_rule", write_project_rule)
+    monkeypatch.setattr(rules, "reset_project_rule", reset_project_rule)
     monkeypatch.setattr(rules, "remove_project", remove_project)
     monkeypatch.setattr(ui, "confirm", confirm)
     return fake

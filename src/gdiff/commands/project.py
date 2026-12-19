@@ -89,30 +89,30 @@ def run_path() -> None:
 
 def run_reset() -> None:
     name = _require_project_name()
-    existing = rules.existing_project_rule(name)
-    if existing is None:
-        raise GdiffError(
-            f"No project rule found for '{name}'.",
-            hint="Run 'gdiff project create' to create one.",
-        )
-    if not ui.confirm(f"A project rule for '{name}' exists at {existing}. Overwrite?"):
-        print("Operation cancelled.")
-        return
-    target = rules.write_project_rule(name, overwrite=True)
-    ui.success(f"Reset the rule for '{name}' to the built-in default at {target}")
+    with rules.open_project_rule(name) as target:
+        if target is None:
+            raise GdiffError(
+                f"No project rule found for '{name}'.",
+                hint="Run 'gdiff project create' to create one.",
+            )
+        if not ui.confirm(f"A project rule for '{name}' exists at {target.path}. Overwrite?"):
+            print("Operation cancelled.")
+            return
+        reset_path = rules.reset_project_rule(name, expected=target)
+    ui.success(f"Reset the rule for '{name}' to the built-in default at {reset_path}")
 
 
 def run_remove(name: str) -> None:
-    target = rules.existing_project_dir(name)
-    if target is None:
-        raise GdiffError(
-            f"Project '{name}' not found.",
-            hint="Run 'gdiff project list' to see existing projects.",
-        )
-    if not ui.confirm(f"Remove project '{name}' ({target})?"):
-        print("Operation cancelled.")
-        return
-    rules.remove_project(name)
+    with rules.open_project_dir(name) as target:
+        if target is None:
+            raise GdiffError(
+                f"Project '{name}' not found.",
+                hint="Run 'gdiff project list' to see existing projects.",
+            )
+        if not ui.confirm(f"Remove project '{name}' ({target.path})?"):
+            print("Operation cancelled.")
+            return
+        rules.remove_project(name, expected=target)
     ui.success(f"Removed project '{name}'")
 
 
