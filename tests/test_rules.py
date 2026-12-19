@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import errno
+import os
+import stat
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -593,6 +597,1277 @@ def test_remove_project_wraps_rmtree_oserror(
         rules.remove_project("app")
 
     assert str(excinfo.value) == f"Cannot remove project directory {target}: busy"
+
+
+# reset_project_rule
+
+
+def test_reset_project_rule_rejects_mismatched_target_name(tmp_path: Path) -> None:
+    target = rules.ProjectTarget(name="other", path=tmp_path / "rule.txt", dev=1, ino=2)
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules.reset_project_rule("app", expected=target)
+
+    assert str(excinfo.value) == "Project rule for 'app' changed while waiting for confirmation."
+
+    assert (
+        excinfo.value.hint
+        == "Nothing was overwritten. Run 'gdiff project reset' again to review it."
+    )
+
+
+@pytest.mark.parametrize(
+    ("supports_fd", "parent_fd", "dir_fd", "file_fd", "expected_backend"),
+    [
+        (True, 10, 11, 12, "fd"),
+        (False, 10, 11, 12, "path"),
+        (True, None, 11, 12, "path"),
+        (True, 10, None, 12, "path"),
+        (True, 10, 11, None, "path"),
+    ],
+)
+def test_reset_project_rule_dispatches_by_fd_support(
+    paths: _Paths,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    supports_fd: bool,
+    parent_fd: int | None,
+    dir_fd: int | None,
+    file_fd: int | None,
+    expected_backend: str,
+) -> None:
+    called: list[tuple[str, object]] = []
+    rule_path = tmp_path / "rule.txt"
+    expected = rules.ProjectTarget(
+        name="app",
+        path=rule_path,
+        dev=1,
+        ino=2,
+        dir_dev=1,
+        dir_ino=3,
+        _parent_fd=parent_fd,
+        _dir_fd=dir_fd,
+        _file_fd=file_fd,
+    )
+    monkeypatch.setattr(rules, "_SUPPORTS_DIR_FD", supports_fd)
+
+    def fake_by_fd(name: str, target: rules.ProjectTarget, content: bytes) -> Path:
+        called.append(("fd", (name, target, content)))
+        return target.path
+
+    def fake_by_path(name: str, target: rules.ProjectTarget, content: bytes) -> Path:
+        called.append(("path", (name, target, content)))
+        return target.path
+
+    monkeypatch.setattr(rules, "_reset_project_rule_by_fd", fake_by_fd)
+    monkeypatch.setattr(rules, "_reset_project_rule_by_path", fake_by_path)
+
+    result = rules.reset_project_rule("app", expected=expected)
+
+    assert result == rule_path
+    assert called == [(expected_backend, ("app", expected, RULE_TEXT.encode("utf-8")))]
+
+
+def test_reset_project_rule_passes_expected_path_to_read_default_rule_bytes(
+    paths: _Paths, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: list[Path] = []
+    rule_path = tmp_path / "expected-rule.txt"
+    expected = rules.ProjectTarget(name="app", path=rule_path, dev=1, ino=2)
+    monkeypatch.setattr(rules, "_read_default_rule_bytes", lambda path: seen.append(path) or b"x")
+    monkeypatch.setattr(
+        rules, "_reset_project_rule_by_path", lambda name, target, content: target.path
+    )
+
+    rules.reset_project_rule("app", expected=expected)
+
+    assert seen == [rule_path]
+
+
+def test_reset_project_rule_by_fd_overwrites_and_truncates(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(rules, "_SUPPORTS_DIR_FD", True)
+    rule_path = tmp_path / rules.PROJECTS_DIRNAME / "app" / rules.RULE_FILENAME
+    rule_path.parent.mkdir(parents=True)
+    rule_path.write_bytes(b"a much longer previous rule content")
+
+    with rules.open_project_rule("app") as target:
+        assert target is not None
+        assert target._parent_fd is not None
+        assert target._dir_fd is not None
+        assert target._file_fd is not None
+        result = rules._reset_project_rule_by_fd("app", target, b"short")
+
+    assert result == rule_path
+    assert rule_path.read_bytes() == b"short"
+
+
+def test_reset_project_rule_by_fd_seeks_before_truncating_and_writing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(rules, "_SUPPORTS_DIR_FD", True)
+    rule_path = tmp_path / rules.PROJECTS_DIRNAME / "app" / rules.RULE_FILENAME
+    rule_path.parent.mkdir(parents=True)
+    rule_path.write_bytes(b"old")
+    events: list[tuple[object, ...]] = []
+    real_lseek = os.lseek
+    real_ftruncate = os.ftruncate
+    real_close = os.close
+
+    def record_lseek(fd: int, pos: int, how: int) -> int:
+        events.append(("lseek", pos, how))
+        return real_lseek(fd, pos, how)
+
+    def record_ftruncate(fd: int, length: int) -> None:
+        events.append(("ftruncate", length))
+        real_ftruncate(fd, length)
+
+    def record_close(fd: int) -> None:
+        events.append(("close", fd))
+        real_close(fd)
+
+    monkeypatch.setattr(rules.os, "lseek", record_lseek)
+    monkeypatch.setattr(rules.os, "ftruncate", record_ftruncate)
+    monkeypatch.setattr(rules.os, "close", record_close)
+
+    with rules.open_project_rule("app") as target:
+        assert target is not None
+        events.clear()
+        rules._reset_project_rule_by_fd("app", target, b"new")
+
+    assert events[0] == ("lseek", 0, os.SEEK_SET)
+    assert events[1] == ("ftruncate", 0)
+    assert events[2][0] == "close"
+    assert rule_path.read_bytes() == b"new"
+
+
+def test_reset_project_rule_by_fd_requires_both_fds(tmp_path: Path) -> None:
+    expected = rules.ProjectTarget(
+        name="app",
+        path=tmp_path / "rule.txt",
+        dev=1,
+        ino=2,
+        _parent_fd=10,
+        _dir_fd=None,
+    )
+    with pytest.raises(AssertionError):
+        rules._reset_project_rule_by_fd("app", expected, b"data")
+
+
+def test_reset_project_rule_by_fd_passes_name_to_open_rule_for_write(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: list[tuple[str, rules.ProjectTarget]] = []
+    expected = rules.ProjectTarget(
+        name="app",
+        path=tmp_path / "rule.txt",
+        dev=1,
+        ino=2,
+        dir_dev=3,
+        dir_ino=4,
+        _parent_fd=10,
+        _dir_fd=11,
+        _file_fd=12,
+    )
+    monkeypatch.setattr(rules, "_verify_projects_root_matches", lambda *a, **k: None)
+    monkeypatch.setattr(rules, "_verify_dir_entry_matches", lambda *a, **k: None)
+
+    def fake_open(name: str, target: rules.ProjectTarget) -> int:
+        seen.append((name, target))
+        raise GdiffError("stop")
+
+    monkeypatch.setattr(rules, "_open_rule_for_write", fake_open)
+
+    with pytest.raises(GdiffError, match="stop"):
+        rules._reset_project_rule_by_fd("app", expected, b"data")
+
+    assert seen == [("app", expected)]
+
+
+def test_reset_project_rule_by_fd_verifies_root_and_dir_with_rule_true(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: list[tuple[object, ...]] = []
+    expected = rules.ProjectTarget(
+        name="app",
+        path=tmp_path / "rule.txt",
+        dev=1,
+        ino=2,
+        dir_dev=3,
+        dir_ino=4,
+        _parent_fd=10,
+        _dir_fd=11,
+        _file_fd=12,
+    )
+
+    def record_root(name: str, parent_fd: int, *, rule: bool) -> None:
+        seen.append(("root", name, parent_fd, rule))
+
+    def record_dir(
+        name: str,
+        parent_fd: int,
+        dev: int | None,
+        ino: int | None,
+        *,
+        rule: bool,
+    ) -> None:
+        seen.append(("dir", name, parent_fd, dev, ino, rule))
+        raise GdiffError("stop")
+
+    monkeypatch.setattr(rules, "_verify_projects_root_matches", record_root)
+    monkeypatch.setattr(rules, "_verify_dir_entry_matches", record_dir)
+
+    with pytest.raises(GdiffError, match="stop"):
+        rules._reset_project_rule_by_fd("app", expected, b"data")
+
+    assert seen == [
+        ("root", "app", 10, True),
+        ("dir", "app", 10, 3, 4, True),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("mode", "dev", "ino", "nlink"),
+    [
+        (stat.S_IFDIR | 0o755, 1, 2, 1),
+        (stat.S_IFREG | 0o644, 9, 2, 1),
+        (stat.S_IFREG | 0o644, 1, 9, 1),
+        (stat.S_IFREG | 0o644, 1, 2, 0),
+    ],
+)
+def test_reset_project_rule_by_fd_rejects_changed_or_unlinked_file(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    mode: int,
+    dev: int,
+    ino: int,
+    nlink: int,
+) -> None:
+    closed: list[int] = []
+    expected = rules.ProjectTarget(
+        name="app",
+        path=tmp_path / "rule.txt",
+        dev=1,
+        ino=2,
+        dir_dev=3,
+        dir_ino=4,
+        _parent_fd=10,
+        _dir_fd=11,
+        _file_fd=12,
+    )
+    monkeypatch.setattr(rules, "_verify_projects_root_matches", lambda *a, **k: None)
+    monkeypatch.setattr(rules, "_verify_dir_entry_matches", lambda *a, **k: None)
+    monkeypatch.setattr(rules, "_open_rule_for_write", lambda name, target: 99)
+    monkeypatch.setattr(rules, "_close_fd", closed.append)
+    real_fstat = os.fstat
+    monkeypatch.setattr(
+        rules.os,
+        "fstat",
+        lambda fd: (
+            SimpleNamespace(st_mode=mode, st_dev=dev, st_ino=ino, st_nlink=nlink)
+            if fd == 99
+            else real_fstat(fd)
+        ),
+    )
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules._reset_project_rule_by_fd("app", expected, b"data")
+
+    assert str(excinfo.value) == "Project rule for 'app' changed while waiting for confirmation."
+
+    assert closed == [99]
+
+
+def test_reset_project_rule_by_fd_wraps_oserror_and_closes_fd(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    closed: list[int] = []
+    rule_path = tmp_path / "rule.txt"
+    expected = rules.ProjectTarget(
+        name="app",
+        path=rule_path,
+        dev=1,
+        ino=2,
+        dir_dev=3,
+        dir_ino=4,
+        _parent_fd=10,
+        _dir_fd=11,
+        _file_fd=12,
+    )
+    monkeypatch.setattr(rules, "_verify_projects_root_matches", lambda *a, **k: None)
+    monkeypatch.setattr(rules, "_verify_dir_entry_matches", lambda *a, **k: None)
+    monkeypatch.setattr(rules, "_open_rule_for_write", lambda name, target: 99)
+    monkeypatch.setattr(rules, "_close_fd", closed.append)
+    real_fstat = os.fstat
+    monkeypatch.setattr(
+        rules.os,
+        "fstat",
+        lambda fd: (
+            SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_dev=1, st_ino=2, st_nlink=1)
+            if fd == 99
+            else real_fstat(fd)
+        ),
+    )
+    monkeypatch.setattr(
+        rules.os, "lseek", lambda fd, pos, how: (_ for _ in ()).throw(OSError("io"))
+    )
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules._reset_project_rule_by_fd("app", expected, b"data")
+
+    assert str(excinfo.value) == f"Cannot write {rule_path}: io"
+    assert closed == [99]
+
+
+# _open_rule_for_write
+
+
+def test_open_rule_for_write_uses_nofollow_and_dir_fd(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: list[tuple[str, int, int]] = []
+    expected = rules.ProjectTarget(name="app", path=tmp_path / "rule.txt", dev=1, ino=2, _dir_fd=7)
+
+    def fake_open(path: str, flags: int, *, dir_fd: int) -> int:
+        seen.append((path, flags, dir_fd))
+        return 42
+
+    monkeypatch.setattr(rules.os, "open", fake_open)
+
+    assert rules._open_rule_for_write("app", expected) == 42
+    assert seen == [(rules.RULE_FILENAME, os.O_WRONLY | os.O_NOFOLLOW, 7)]
+
+
+def test_open_rule_for_write_raises_missing_on_file_not_found(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    expected = rules.ProjectTarget(name="app", path=tmp_path / "rule.txt", dev=1, ino=2, _dir_fd=7)
+    monkeypatch.setattr(
+        rules.os,
+        "open",
+        lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("gone")),
+    )
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules._open_rule_for_write("app", expected)
+
+    assert str(excinfo.value) == "Project rule for 'app' no longer exists."
+    assert excinfo.value.hint == "Run 'gdiff project create' to create one."
+
+
+@pytest.mark.parametrize("code", [errno.ELOOP, errno.EISDIR, errno.ENOTDIR])
+def test_open_rule_for_write_raises_changed_on_structural_errno(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, code: int
+) -> None:
+    expected = rules.ProjectTarget(name="app", path=tmp_path / "rule.txt", dev=1, ino=2, _dir_fd=7)
+    monkeypatch.setattr(
+        rules.os,
+        "open",
+        lambda *a, **k: (_ for _ in ()).throw(OSError(code, "bad")),
+    )
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules._open_rule_for_write("app", expected)
+
+    assert str(excinfo.value) == "Project rule for 'app' changed while waiting for confirmation."
+
+
+def test_open_rule_for_write_wraps_other_oserror(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    rule_path = tmp_path / "rule.txt"
+    expected = rules.ProjectTarget(name="app", path=rule_path, dev=1, ino=2, _dir_fd=7)
+    monkeypatch.setattr(
+        rules.os,
+        "open",
+        lambda *a, **k: (_ for _ in ()).throw(OSError(errno.EACCES, "denied")),
+    )
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules._open_rule_for_write("app", expected)
+
+    assert str(excinfo.value) == f"Cannot write {rule_path}: [Errno {errno.EACCES}] denied"
+
+
+# _reset_project_rule_by_path
+
+
+def test_reset_project_rule_by_path_overwrites_and_truncates(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(rules, "_SUPPORTS_DIR_FD", False)
+    rule_path = tmp_path / rules.PROJECTS_DIRNAME / "app" / rules.RULE_FILENAME
+    rule_path.parent.mkdir(parents=True)
+    rule_path.write_bytes(b"a much longer previous rule content")
+
+    with rules.open_project_rule("app") as target:
+        assert target is not None
+        result = rules._reset_project_rule_by_path("app", target, b"short")
+        assert result == rule_path
+        assert rule_path.read_bytes() == b"short"
+        rules._reset_project_rule_by_path("app", target, b"")
+        assert rule_path.read_bytes() == b""
+
+
+def test_reset_project_rule_by_path_fails_when_missing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    expected = rules.ProjectTarget(
+        name="app", path=tmp_path / "rule.txt", dev=1, ino=2, dir_dev=3, dir_ino=4
+    )
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules._reset_project_rule_by_path("app", expected, b"data")
+
+    assert str(excinfo.value) == "Project rule for 'app' no longer exists."
+    assert excinfo.value.hint == "Run 'gdiff project create' to create one."
+
+
+def test_reset_project_rule_by_path_handles_lstat_errors(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    rule_path = tmp_path / rules.PROJECTS_DIRNAME / "app" / rules.RULE_FILENAME
+    rule_path.parent.mkdir(parents=True)
+    rule_path.write_bytes(b"old")
+    expected = rules.ProjectTarget(name="app", path=rule_path, dev=1, ino=2, dir_dev=3, dir_ino=4)
+
+    real_lstat = os.lstat
+
+    def raise_not_found(path: Path) -> object:
+        if path in (rule_path, rule_path.parent):
+            raise FileNotFoundError("gone")
+        return real_lstat(path)
+
+    monkeypatch.setattr(rules.os, "lstat", raise_not_found)
+    with pytest.raises(GdiffError) as excinfo:
+        rules._reset_project_rule_by_path("app", expected, b"data")
+    assert str(excinfo.value) == "Project rule for 'app' no longer exists."
+
+    def raise_oserror(path: Path) -> object:
+        if path in (rule_path, rule_path.parent):
+            raise OSError("boom")
+        return real_lstat(path)
+
+    monkeypatch.setattr(rules.os, "lstat", raise_oserror)
+    with pytest.raises(GdiffError) as excinfo:
+        rules._reset_project_rule_by_path("app", expected, b"data")
+    assert str(excinfo.value) == f"Cannot write {rule_path}: boom"
+
+
+@pytest.mark.parametrize(
+    ("dir_mode", "dir_dev", "dir_ino", "file_mode", "file_dev", "file_ino"),
+    [
+        (stat.S_IFLNK | 0o777, 10, 20, stat.S_IFREG | 0o644, 1, 2),
+        (stat.S_IFDIR | 0o755, 99, 20, stat.S_IFREG | 0o644, 1, 2),
+        (stat.S_IFDIR | 0o755, 10, 99, stat.S_IFREG | 0o644, 1, 2),
+        (stat.S_IFDIR | 0o755, 10, 20, stat.S_IFLNK | 0o777, 1, 2),
+        (stat.S_IFDIR | 0o755, 10, 20, stat.S_IFREG | 0o644, 9, 2),
+        (stat.S_IFDIR | 0o755, 10, 20, stat.S_IFREG | 0o644, 1, 9),
+    ],
+)
+def test_reset_project_rule_by_path_rejects_changed_dir_or_file(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    dir_mode: int,
+    dir_dev: int,
+    dir_ino: int,
+    file_mode: int,
+    file_dev: int,
+    file_ino: int,
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    rule_path = tmp_path / rules.PROJECTS_DIRNAME / "app" / rules.RULE_FILENAME
+    rule_path.parent.mkdir(parents=True)
+    rule_path.write_bytes(b"old")
+    expected = rules.ProjectTarget(name="app", path=rule_path, dev=1, ino=2, dir_dev=10, dir_ino=20)
+
+    real_lstat = os.lstat
+
+    def fake_lstat(path: Path) -> object:
+        if path == rule_path.parent:
+            return SimpleNamespace(st_mode=dir_mode, st_dev=dir_dev, st_ino=dir_ino)
+        if path == rule_path:
+            return SimpleNamespace(st_mode=file_mode, st_dev=file_dev, st_ino=file_ino)
+        return real_lstat(path)
+
+    monkeypatch.setattr(rules.os, "lstat", fake_lstat)
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules._reset_project_rule_by_path("app", expected, b"data")
+
+    assert str(excinfo.value) == "Project rule for 'app' changed while waiting for confirmation."
+
+
+def test_reset_project_rule_by_path_rejects_dir_mismatch_even_when_file_matches(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(rules, "_SUPPORTS_DIR_FD", False)
+    rule_path = tmp_path / rules.PROJECTS_DIRNAME / "app" / rules.RULE_FILENAME
+    rule_path.parent.mkdir(parents=True)
+    rule_path.write_bytes(b"original")
+    file_stat = os.lstat(rule_path)
+    dir_stat = os.lstat(rule_path.parent)
+    expected = rules.ProjectTarget(
+        name="app",
+        path=rule_path,
+        dev=file_stat.st_dev,
+        ino=file_stat.st_ino,
+        dir_dev=dir_stat.st_dev,
+        dir_ino=dir_stat.st_ino + 1,
+    )
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules._reset_project_rule_by_path("app", expected, b"new")
+
+    assert str(excinfo.value) == "Project rule for 'app' changed while waiting for confirmation."
+    assert rule_path.read_bytes() == b"original"
+
+
+def test_reset_project_rule_by_path_rejects_non_dir_parent_even_when_file_matches(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(rules, "_SUPPORTS_DIR_FD", False)
+    rule_path = tmp_path / rules.PROJECTS_DIRNAME / "app" / rules.RULE_FILENAME
+    rule_path.parent.mkdir(parents=True)
+    rule_path.write_bytes(b"original")
+    file_stat = os.lstat(rule_path)
+    dir_stat = os.lstat(rule_path.parent)
+    expected = rules.ProjectTarget(
+        name="app",
+        path=rule_path,
+        dev=file_stat.st_dev,
+        ino=file_stat.st_ino,
+        dir_dev=dir_stat.st_dev,
+        dir_ino=dir_stat.st_ino,
+    )
+    real_lstat = os.lstat
+    monkeypatch.setattr(
+        rules.os,
+        "lstat",
+        lambda path: (
+            SimpleNamespace(
+                st_mode=stat.S_IFLNK | 0o777,
+                st_dev=dir_stat.st_dev,
+                st_ino=dir_stat.st_ino,
+            )
+            if path == rule_path.parent
+            else real_lstat(path)
+        ),
+    )
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules._reset_project_rule_by_path("app", expected, b"new")
+
+    assert str(excinfo.value) == "Project rule for 'app' changed while waiting for confirmation."
+    assert rule_path.read_bytes() == b"original"
+
+
+def test_reset_project_rule_by_path_rejects_fstat_mismatch_after_open(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(rules, "_SUPPORTS_DIR_FD", False)
+    rule_path = tmp_path / rules.PROJECTS_DIRNAME / "app" / rules.RULE_FILENAME
+    rule_path.parent.mkdir(parents=True)
+    rule_path.write_bytes(b"original")
+
+    real_fstat = os.fstat
+
+    with rules.open_project_rule("app") as target:
+        assert target is not None
+
+        def fake_fstat(fd: int) -> object:
+            st = real_fstat(fd)
+            if (st.st_dev, st.st_ino) == (target.dev, target.ino):
+                return SimpleNamespace(
+                    st_mode=stat.S_IFREG | 0o644,
+                    st_dev=target.dev,
+                    st_ino=target.ino + 1,
+                )
+            return st
+
+        monkeypatch.setattr(rules.os, "fstat", fake_fstat)
+        with pytest.raises(GdiffError) as excinfo:
+            rules._reset_project_rule_by_path("app", target, b"new")
+
+    assert str(excinfo.value) == "Project rule for 'app' changed while waiting for confirmation."
+
+    assert rule_path.read_bytes() == b"original"
+
+
+def test_reset_project_rule_by_path_handles_open_errors(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(rules, "_SUPPORTS_DIR_FD", False)
+    rule_path = tmp_path / rules.PROJECTS_DIRNAME / "app" / rules.RULE_FILENAME
+    rule_path.parent.mkdir(parents=True)
+    rule_path.write_bytes(b"original")
+    real_open = Path.open
+
+    with rules.open_project_rule("app") as target:
+        assert target is not None
+
+        def raise_not_found(self: Path, *args: object, **kwargs: object) -> object:
+            if self == rule_path:
+                raise FileNotFoundError("gone")
+            return real_open(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", raise_not_found)
+        with pytest.raises(GdiffError) as excinfo:
+            rules._reset_project_rule_by_path("app", target, b"new")
+        assert str(excinfo.value) == "Project rule for 'app' no longer exists."
+
+        def raise_oserror(self: Path, *args: object, **kwargs: object) -> object:
+            if self == rule_path:
+                raise OSError("disk full")
+            return real_open(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", raise_oserror)
+        with pytest.raises(GdiffError) as excinfo:
+            rules._reset_project_rule_by_path("app", target, b"new")
+        assert str(excinfo.value) == f"Cannot write {rule_path}: disk full"
+
+
+# _matches_regular_file
+
+
+def test_matches_regular_file() -> None:
+    expected = rules.ProjectTarget(name="app", path=Path("rule.txt"), dev=1, ino=2)
+    assert rules._matches_regular_file(
+        SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_dev=1, st_ino=2),  # type: ignore[arg-type]
+        expected,
+    )
+    assert not rules._matches_regular_file(
+        SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=2),  # type: ignore[arg-type]
+        expected,
+    )
+    assert not rules._matches_regular_file(
+        SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_dev=9, st_ino=2),  # type: ignore[arg-type]
+        expected,
+    )
+    assert not rules._matches_regular_file(
+        SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_dev=1, st_ino=9),  # type: ignore[arg-type]
+        expected,
+    )
+
+
+# remove_project (with expected target)
+
+
+def test_remove_project_rejects_mismatched_target_name(tmp_path: Path) -> None:
+    target = rules.ProjectTarget(name="other", path=tmp_path / "other", dev=1, ino=2)
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules.remove_project("app", expected=target)
+
+    assert str(excinfo.value) == "Project 'app' changed while waiting for confirmation."
+    assert (
+        excinfo.value.hint
+        == "Nothing was removed. Run 'gdiff project remove app' again to review it."
+    )
+
+
+@pytest.mark.parametrize(
+    ("supports_fd", "parent_fd", "dir_fd", "expected_backend"),
+    [
+        (True, 10, 11, "fd"),
+        (False, 10, 11, "path"),
+        (True, None, 11, "path"),
+        (True, 10, None, "path"),
+    ],
+)
+def test_remove_project_dispatches_by_fd_support(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    supports_fd: bool,
+    parent_fd: int | None,
+    dir_fd: int | None,
+    expected_backend: str,
+) -> None:
+    called: list[tuple[str, str, rules.ProjectTarget]] = []
+    expected = rules.ProjectTarget(
+        name="app", path=tmp_path / "app", dev=1, ino=2, _parent_fd=parent_fd, _dir_fd=dir_fd
+    )
+    monkeypatch.setattr(rules, "_SUPPORTS_DIR_FD", supports_fd)
+    monkeypatch.setattr(
+        rules,
+        "_remove_project_by_fd",
+        lambda name, target: called.append(("fd", name, target)) or target.path,
+    )
+    monkeypatch.setattr(
+        rules,
+        "_remove_project_by_path",
+        lambda name, target: called.append(("path", name, target)) or target.path,
+    )
+
+    assert rules.remove_project("app", expected=expected) == expected.path
+    assert called == [(expected_backend, "app", expected)]
+
+
+def test_remove_project_by_fd_deletes_nested_contents_and_dir(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(rules, "_SUPPORTS_DIR_FD", True)
+    project_dir = tmp_path / rules.PROJECTS_DIRNAME / "app"
+    nested = project_dir / "nested" / "deep"
+    nested.mkdir(parents=True)
+    (project_dir / rules.RULE_FILENAME).write_text(RULE_TEXT)
+    (nested / "file.txt").write_text("data")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("keep")
+    (project_dir / "link").symlink_to(outside)
+
+    with rules.open_project_dir("app") as target:
+        assert target is not None
+        assert target._parent_fd is not None
+        assert target._dir_fd is not None
+        result = rules._remove_project_by_fd("app", target)
+
+    assert result == project_dir
+    assert not project_dir.exists()
+    assert outside.read_text() == "keep"
+
+
+def test_remove_project_by_fd_requires_both_fds(tmp_path: Path) -> None:
+    expected = rules.ProjectTarget(
+        name="app", path=tmp_path / "app", dev=1, ino=2, _parent_fd=10, _dir_fd=None
+    )
+    with pytest.raises(AssertionError):
+        rules._remove_project_by_fd("app", expected)
+
+
+def test_remove_project_by_fd_verifies_root_and_dir_with_rule_false(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: list[tuple[object, ...]] = []
+    expected = rules.ProjectTarget(
+        name="app", path=tmp_path / "app", dev=1, ino=2, _parent_fd=10, _dir_fd=11
+    )
+
+    monkeypatch.setattr(
+        rules,
+        "_verify_projects_root_matches",
+        lambda name, parent_fd, *, rule: seen.append(("root", name, parent_fd, rule)),
+    )
+
+    def record_dir(
+        name: str,
+        parent_fd: int,
+        dev: int | None,
+        ino: int | None,
+        *,
+        rule: bool,
+    ) -> None:
+        seen.append(("dir", name, parent_fd, dev, ino, rule))
+        raise GdiffError("stop")
+
+    monkeypatch.setattr(rules, "_verify_dir_entry_matches", record_dir)
+
+    with pytest.raises(GdiffError, match="stop"):
+        rules._remove_project_by_fd("app", expected)
+
+    assert seen == [
+        ("root", "app", 10, False),
+        ("dir", "app", 10, 1, 2, False),
+    ]
+
+
+def test_remove_project_by_fd_handles_rmdir_errors(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    project_dir = tmp_path / "app"
+    expected = rules.ProjectTarget(
+        name="app", path=project_dir, dev=1, ino=2, _parent_fd=10, _dir_fd=11
+    )
+    monkeypatch.setattr(rules, "_verify_projects_root_matches", lambda *a, **k: None)
+    monkeypatch.setattr(rules, "_verify_dir_entry_matches", lambda *a, **k: None)
+    monkeypatch.setattr(rules, "_remove_dir_contents", lambda fd: None)
+
+    monkeypatch.setattr(
+        rules.os, "rmdir", lambda name, *, dir_fd: (_ for _ in ()).throw(FileNotFoundError("gone"))
+    )
+    with pytest.raises(GdiffError) as excinfo:
+        rules._remove_project_by_fd("app", expected)
+    assert str(excinfo.value) == "Project 'app' no longer exists."
+    assert excinfo.value.hint == "Run 'gdiff project list' to see existing projects."
+
+    monkeypatch.setattr(
+        rules.os, "rmdir", lambda name, *, dir_fd: (_ for _ in ()).throw(OSError("busy"))
+    )
+    with pytest.raises(GdiffError) as excinfo:
+        rules._remove_project_by_fd("app", expected)
+    assert str(excinfo.value) == f"Cannot remove project directory {project_dir}: busy"
+
+
+def test_remove_project_by_path_deletes_matching_dir(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(rules, "_SUPPORTS_DIR_FD", False)
+    project_dir = tmp_path / rules.PROJECTS_DIRNAME / "app"
+    project_dir.mkdir(parents=True)
+    (project_dir / rules.RULE_FILENAME).write_text(RULE_TEXT)
+
+    with rules.open_project_dir("app") as target:
+        assert target is not None
+        assert rules._remove_project_by_path("app", target) == project_dir
+
+    assert not project_dir.exists()
+
+
+def test_remove_project_by_path_handles_missing_and_errors(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    expected = rules.ProjectTarget(name="app", path=tmp_path / "app", dev=1, ino=2)
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules._remove_project_by_path("app", expected)
+    assert str(excinfo.value) == "Project 'app' no longer exists."
+
+    project_dir = tmp_path / rules.PROJECTS_DIRNAME / "app"
+    project_dir.mkdir(parents=True)
+
+    real_lstat = os.lstat
+
+    def raise_not_found(path: Path) -> object:
+        if path == project_dir:
+            raise FileNotFoundError("gone")
+        return real_lstat(path)
+
+    monkeypatch.setattr(rules.os, "lstat", raise_not_found)
+    with pytest.raises(GdiffError) as excinfo:
+        rules._remove_project_by_path("app", expected)
+    assert str(excinfo.value) == "Project 'app' no longer exists."
+
+    def raise_oserror(path: Path) -> object:
+        if path == project_dir:
+            raise OSError("perm")
+        return real_lstat(path)
+
+    monkeypatch.setattr(rules.os, "lstat", raise_oserror)
+    with pytest.raises(GdiffError) as excinfo:
+        rules._remove_project_by_path("app", expected)
+    assert str(excinfo.value) == f"Cannot remove project directory {project_dir}: perm"
+
+
+@pytest.mark.parametrize(
+    ("mode", "dev", "ino"),
+    [
+        (stat.S_IFLNK | 0o777, 1, 2),
+        (stat.S_IFDIR | 0o755, 9, 2),
+        (stat.S_IFDIR | 0o755, 1, 9),
+    ],
+)
+def test_remove_project_by_path_rejects_changed_dir(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: int, dev: int, ino: int
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    project_dir = tmp_path / rules.PROJECTS_DIRNAME / "app"
+    project_dir.mkdir(parents=True)
+    expected = rules.ProjectTarget(name="app", path=project_dir, dev=1, ino=2)
+    real_lstat = os.lstat
+    monkeypatch.setattr(
+        rules.os,
+        "lstat",
+        lambda p: (
+            SimpleNamespace(st_mode=mode, st_dev=dev, st_ino=ino)
+            if p == project_dir
+            else real_lstat(p)
+        ),
+    )
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules._remove_project_by_path("app", expected)
+
+    assert str(excinfo.value) == "Project 'app' changed while waiting for confirmation."
+
+
+# _close_fd
+
+
+def test_close_fd_handles_none_valid_and_oserror(monkeypatch: pytest.MonkeyPatch) -> None:
+    closed: list[int] = []
+
+    def fake_close(fd: int) -> None:
+        closed.append(fd)
+        if fd == 99:
+            raise OSError("already closed")
+
+    monkeypatch.setattr(rules.os, "close", fake_close)
+
+    rules._close_fd(None)
+    rules._close_fd(5)
+    rules._close_fd(99)
+
+    assert closed == [5, 99]
+
+
+# _open_exact_project_dir_fd
+
+
+def test_open_exact_project_dir_fd_matches_exact_case(tmp_path: Path) -> None:
+    projects = tmp_path / "projects"
+    (projects / "MyApp").mkdir(parents=True)
+
+    parent_fd, dir_fd = rules._open_exact_project_dir_fd(projects, "MyApp")
+    try:
+        assert parent_fd is not None
+        assert dir_fd is not None
+    finally:
+        rules._close_fd(dir_fd)
+        rules._close_fd(parent_fd)
+
+    assert rules._open_exact_project_dir_fd(projects, "myapp") == (None, None)
+
+
+def test_open_exact_project_dir_fd_uses_expected_flags_and_closes_on_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls: list[tuple[object, int, int | None]] = []
+    closed: list[int] = []
+    monkeypatch.setattr(rules, "_close_fd", closed.append)
+    monkeypatch.setattr(rules.os, "listdir", lambda fd: ["app"])
+
+    def fake_open(path: object, flags: int, *, dir_fd: int | None = None) -> int:
+        calls.append((path, flags, dir_fd))
+        if dir_fd is None:
+            return 10
+        raise OSError("symlink")
+
+    monkeypatch.setattr(rules.os, "open", fake_open)
+
+    assert rules._open_exact_project_dir_fd(tmp_path, "app") == (None, None)
+    assert calls == [
+        (tmp_path, os.O_RDONLY | os.O_DIRECTORY, None),
+        ("app", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, 10),
+    ]
+    assert closed == [10]
+
+
+def test_open_exact_project_dir_fd_closes_parent_when_name_absent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    closed: list[int] = []
+    monkeypatch.setattr(rules, "_close_fd", closed.append)
+    monkeypatch.setattr(rules.os, "open", lambda path, flags: 10)
+    monkeypatch.setattr(rules.os, "listdir", lambda fd: ["other"])
+
+    assert rules._open_exact_project_dir_fd(tmp_path, "app") == (None, None)
+    assert closed == [10]
+
+
+def test_open_exact_project_dir_fd_closes_none_when_opening_root_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    closed: list[int | None] = []
+    monkeypatch.setattr(rules, "_close_fd", closed.append)
+    monkeypatch.setattr(
+        rules.os, "open", lambda path, flags: (_ for _ in ()).throw(OSError("missing"))
+    )
+
+    assert rules._open_exact_project_dir_fd(tmp_path, "app") == (None, None)
+    assert closed == [None]
+
+
+# _verify_projects_root_matches
+
+
+def test_verify_projects_root_matches_succeeds_on_same_dir(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    root = tmp_path / rules.PROJECTS_DIRNAME
+    root.mkdir()
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        rules._verify_projects_root_matches("app", fd, rule=True)
+        rules._verify_projects_root_matches("app", fd, rule=False)
+    finally:
+        os.close(fd)
+
+
+@pytest.mark.parametrize(
+    ("exc", "rule", "expected_message"),
+    [
+        (FileNotFoundError("gone"), True, "Project rule for 'app' no longer exists."),
+        (FileNotFoundError("gone"), False, "Project 'app' no longer exists."),
+        (OSError("boom"), True, "Project rule for 'app' changed while waiting for confirmation."),
+        (OSError("boom"), False, "Project 'app' changed while waiting for confirmation."),
+    ],
+)
+def test_verify_projects_root_matches_handles_stat_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    exc: OSError,
+    rule: bool,
+    expected_message: str,
+) -> None:
+    real_stat = os.stat
+    root = tmp_path / rules.PROJECTS_DIRNAME
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(
+        rules.os,
+        "stat",
+        lambda path: (_ for _ in ()).throw(exc) if path == root else real_stat(path),
+    )
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules._verify_projects_root_matches("app", 10, rule=rule)
+
+    assert str(excinfo.value) == expected_message
+
+
+@pytest.mark.parametrize(
+    ("root_dev", "root_ino", "rule", "expected_message"),
+    [
+        (9, 2, True, "Project rule for 'app' changed while waiting for confirmation."),
+        (1, 9, False, "Project 'app' changed while waiting for confirmation."),
+    ],
+)
+def test_verify_projects_root_matches_rejects_mismatch(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    root_dev: int,
+    root_ino: int,
+    rule: bool,
+    expected_message: str,
+) -> None:
+    real_stat = os.stat
+    real_fstat = os.fstat
+    root = tmp_path / rules.PROJECTS_DIRNAME
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(
+        rules.os,
+        "stat",
+        lambda path: (
+            SimpleNamespace(st_dev=root_dev, st_ino=root_ino) if path == root else real_stat(path)
+        ),
+    )
+    monkeypatch.setattr(
+        rules.os,
+        "fstat",
+        lambda fd: SimpleNamespace(st_dev=1, st_ino=2) if fd == 987654 else real_fstat(fd),
+    )
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules._verify_projects_root_matches("app", 987654, rule=rule)
+
+    assert str(excinfo.value) == expected_message
+
+
+# _verify_dir_entry_matches
+
+
+def test_verify_dir_entry_matches_uses_dir_fd_and_nofollow(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, int, bool]] = []
+
+    real_stat = os.stat
+
+    def fake_stat(name: str, *, dir_fd: int | None = None, follow_symlinks: bool = True) -> object:
+        if dir_fd == 10:
+            calls.append((name, dir_fd, follow_symlinks))
+            return SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=2)
+        return real_stat(name, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(rules.os, "stat", fake_stat)
+
+    rules._verify_dir_entry_matches("app", 10, 1, 2, rule=True)
+    assert calls == [("app", 10, False)]
+
+
+@pytest.mark.parametrize(
+    ("exc", "rule", "expected_message"),
+    [
+        (FileNotFoundError("gone"), True, "Project rule for 'app' no longer exists."),
+        (FileNotFoundError("gone"), False, "Project 'app' no longer exists."),
+        (OSError("boom"), True, "Project rule for 'app' changed while waiting for confirmation."),
+        (OSError("boom"), False, "Project 'app' changed while waiting for confirmation."),
+    ],
+)
+def test_verify_dir_entry_matches_handles_stat_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    exc: OSError,
+    rule: bool,
+    expected_message: str,
+) -> None:
+    real_stat = os.stat
+
+    def fake_stat(name: str, *, dir_fd: int | None = None, follow_symlinks: bool = True) -> object:
+        if dir_fd == 10:
+            raise exc
+        return real_stat(name, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(rules.os, "stat", fake_stat)
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules._verify_dir_entry_matches("app", 10, 1, 2, rule=rule)
+
+    assert str(excinfo.value) == expected_message
+
+
+@pytest.mark.parametrize(
+    ("mode", "dev", "ino", "rule", "expected_message"),
+    [
+        (
+            stat.S_IFLNK | 0o777,
+            1,
+            2,
+            True,
+            "Project rule for 'app' changed while waiting for confirmation.",
+        ),
+        (
+            stat.S_IFDIR | 0o755,
+            9,
+            2,
+            False,
+            "Project 'app' changed while waiting for confirmation.",
+        ),
+        (
+            stat.S_IFDIR | 0o755,
+            1,
+            9,
+            True,
+            "Project rule for 'app' changed while waiting for confirmation.",
+        ),
+    ],
+)
+def test_verify_dir_entry_matches_rejects_mismatch(
+    monkeypatch: pytest.MonkeyPatch,
+    mode: int,
+    dev: int,
+    ino: int,
+    rule: bool,
+    expected_message: str,
+) -> None:
+    real_stat = os.stat
+
+    def fake_stat(name: str, *, dir_fd: int | None = None, follow_symlinks: bool = True) -> object:
+        if dir_fd == 10:
+            return SimpleNamespace(st_mode=mode, st_dev=dev, st_ino=ino)
+        return real_stat(name, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(rules.os, "stat", fake_stat)
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules._verify_dir_entry_matches("app", 10, 1, 2, rule=rule)
+
+    assert str(excinfo.value) == expected_message
+
+
+# _remove_dir_contents
+
+
+def test_remove_dir_contents_removes_files_symlinks_and_nested_dirs(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    sub = root / "sub"
+    sub.mkdir(parents=True)
+    (root / "a.txt").write_text("a")
+    (sub / "b.txt").write_text("b")
+    outside_dir = tmp_path / "outside"
+    outside_dir.mkdir()
+    (outside_dir / "keep.txt").write_text("keep")
+    (root / "dir_link").symlink_to(outside_dir)
+
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        rules._remove_dir_contents(fd)
+    finally:
+        os.close(fd)
+
+    assert list(root.iterdir()) == []
+    assert (outside_dir / "keep.txt").read_text() == "keep"
+
+
+def test_remove_dir_contents_closes_child_fd_on_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    closed: list[int] = []
+
+    class FakeEntry:
+        name = "sub"
+
+        def is_dir(self, *, follow_symlinks: bool) -> bool:
+            assert follow_symlinks is False
+            return True
+
+    class FakeScandir:
+        def __enter__(self) -> list[FakeEntry]:
+            return [FakeEntry()]
+
+        def __exit__(self, *args: object) -> None:
+            pass
+
+    seen_flags: list[int] = []
+
+    def fake_open(name: str, flags: int, *, dir_fd: int) -> int:
+        seen_flags.append(flags)
+        return 20
+
+    monkeypatch.setattr(
+        rules.os,
+        "scandir",
+        lambda fd: FakeScandir() if fd == 10 else (_ for _ in ()).throw(OSError("boom")),
+    )
+    monkeypatch.setattr(rules.os, "open", fake_open)
+    monkeypatch.setattr(rules, "_close_fd", closed.append)
+
+    with pytest.raises(OSError, match="boom"):
+        rules._remove_dir_contents(10)
+
+    assert seen_flags == [os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW]
+    assert closed == [20]
+
+
+# _read_default_rule_bytes
+
+
+def test_read_default_rule_bytes_reads_and_wraps_errors(
+    paths: _Paths, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    target = tmp_path / "target.txt"
+    assert rules._read_default_rule_bytes(target) == RULE_TEXT.encode("utf-8")
+
+    monkeypatch.setattr(Path, "read_bytes", lambda self: (_ for _ in ()).throw(OSError("denied")))
+    with pytest.raises(GdiffError) as excinfo:
+        rules._read_default_rule_bytes(target)
+    assert str(excinfo.value) == f"Cannot write {target}: denied"
+
+    paths.source.unlink()
+    with pytest.raises(GdiffError) as excinfo:
+        rules._read_default_rule_bytes(target)
+    assert str(excinfo.value) == f"Built-in rule file is missing: {paths.source}"
+
+
+# _write_all
+
+
+def test_write_all_loops_until_all_bytes_written(monkeypatch: pytest.MonkeyPatch) -> None:
+    chunks: list[bytes] = []
+
+    def fake_write(fd: int, data: memoryview) -> int:
+        assert fd == 7
+        chunk = bytes(data[:3])
+        chunks.append(chunk)
+        return len(chunk)
+
+    monkeypatch.setattr(rules.os, "write", fake_write)
+
+    rules._write_all(7, b"abcdefgh")
+
+    assert chunks == [b"abc", b"def", b"gh"]
 
 
 # _copy_default_rule
