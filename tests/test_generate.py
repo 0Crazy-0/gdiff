@@ -327,6 +327,33 @@ def test_success_message_for_a_custom_rule() -> None:
     assert message == "Diff with rule copied to clipboard"
 
 
+def test_success_message_for_a_project_rule_uses_short_label(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(rules, "project_label", lambda project_id: "my-repo")
+
+    message = generate._success_message(
+        diff_only=False, using_default=False, project_used="my-repo-1234abcd"
+    )
+
+    assert message == "Diff with rule 'my-repo' copied to clipboard"
+
+
+def test_success_message_for_a_project_rule_falls_back_to_full_id_on_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(project_id: str) -> str:
+        raise GdiffError("Cannot read projects directory")
+
+    monkeypatch.setattr(rules, "project_label", fail)
+
+    message = generate._success_message(
+        diff_only=False, using_default=False, project_used="my-repo-1234abcd"
+    )
+
+    assert message == "Diff with rule 'my-repo-1234abcd' copied to clipboard"
+
+
 class _Env:
     """What the fake git and clipboard saw and what they should answer."""
 
