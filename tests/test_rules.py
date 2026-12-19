@@ -181,6 +181,34 @@ def test_existing_project_rule_is_none_when_project_is_absent(
     assert rules.existing_project_rule("app") is None
 
 
+# find_projects
+
+
+def test_find_projects_prefers_exact_id_match(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    projects = tmp_path / "projects"
+    (projects / "app-11111111").mkdir(parents=True)
+    (projects / "app-11111111" / "rule.txt").write_text("r")
+    (projects / "app-22222222").mkdir(parents=True)
+    (projects / "app-22222222" / "rule.txt").write_text("r")
+
+    assert rules.find_projects("app-11111111") == ["app-11111111"]
+
+
+def test_find_projects_matches_by_display_name(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    projects = tmp_path / "projects"
+    for name in ("app-11111111", "app-22222222", "other-33333333"):
+        (projects / name).mkdir(parents=True)
+        (projects / name / "rule.txt").write_text("r")
+
+    assert rules.find_projects("app") == ["app-11111111", "app-22222222"]
+
+
 # list_projects
 
 
@@ -1776,6 +1804,27 @@ def test_remove_dir_contents_rejects_invalid_fd(bad_fd: object) -> None:
         rules._remove_dir_contents(bad_fd)  # type: ignore[arg-type]
 
 
+def test_remove_dir_contents_accepts_fd_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[int] = []
+
+    class EmptyScandir:
+        def __enter__(self) -> list[object]:
+            return []
+
+        def __exit__(self, *args: object) -> None:
+            pass
+
+    def fake_scandir(fd: int) -> EmptyScandir:
+        seen.append(fd)
+        return EmptyScandir()
+
+    monkeypatch.setattr(rules.os, "scandir", fake_scandir)
+
+    rules._remove_dir_contents(0)
+
+    assert seen == [0]
+
+
 def test_remove_dir_contents_removes_files_symlinks_and_nested_dirs(tmp_path: Path) -> None:
     root = tmp_path / "root"
     sub = root / "sub"
@@ -1865,6 +1914,7 @@ def test_write_all_loops_until_all_bytes_written(monkeypatch: pytest.MonkeyPatch
 
     def fake_write(fd: int, data: memoryview) -> int:
         assert fd == 7
+        assert len(chunks) < 3
         chunk = bytes(data[:3])
         chunks.append(chunk)
         return len(chunk)
