@@ -96,7 +96,7 @@ def _load_rule(custom: Path | None) -> tuple[str, bool, str | None]:
         if project is not None and rule_path == rules.project_rule_path(project):
             project_used = project
         else:
-            using_default = True
+            using_default = rule_path == rules.default_rule_path()
 
     rules.check_rule(rule_path)
     return rules.read_rule(rule_path), using_default, project_used

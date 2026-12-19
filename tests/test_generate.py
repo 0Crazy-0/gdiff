@@ -172,6 +172,21 @@ def test_copy_with_project_rule(
     assert capsys.readouterr().out == "✓ Diff with rule 'my-project' copied to clipboard\n"
 
 
+def test_copy_with_user_rule(
+    env: _Env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    user_rule = rules.user_rule_path()
+    user_rule.parent.mkdir(parents=True)
+    user_rule.write_text("User rule\n", encoding="utf-8", newline="")
+    monkeypatch.setattr(git, "project_name", lambda: "my-project")
+
+    code = generate.run(_args())
+
+    assert code == 0
+    assert env.copied == [f"{STAGED_DIFF}\n\nUser rule\n"]
+    assert capsys.readouterr().out == "✓ Diff with rule copied to clipboard\n"
+
+
 def test_copy_with_custom_rule(
     env: _Env, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
