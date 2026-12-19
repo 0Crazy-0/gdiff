@@ -17,17 +17,17 @@ def ensure_repo() -> None:
 
 def project_name() -> str | None:
     """Return a worktree-aware project ID (<name>-<hash>), or None outside git."""
-    code, out = _run("rev-parse", "--path-format=absolute", "--git-common-dir")
+    code, out = _run_bytes("rev-parse", "--path-format=absolute", "--git-common-dir")
     if code != 0:
         return None
     raw = out.strip()
     if not raw:
         return None
-    common_dir = Path(raw).resolve()
+    common_dir = Path(os.fsdecode(raw)).resolve()
     name = common_dir.parent.name if common_dir.name == ".git" else common_dir.name
     if not name:
         return None
-    digest = hashlib.sha256(os.path.normcase(str(common_dir)).encode("utf-8")).hexdigest()[:8]
+    digest = hashlib.sha256(os.fsencode(common_dir)).hexdigest()[:8]
     return f"{name}-{digest}"
 
 
@@ -78,17 +78,23 @@ def commit_message(commit_hash: str, with_info: bool = False) -> str:
     return f"{header}\n\n{message}\n"
 
 
+def _run_bytes(*args: str) -> tuple[int, bytes]:
+    """Run git and return (exit code, raw stdout bytes)."""
+    try:
+        result = subprocess.run(["git", *args], capture_output=True, check=False)
+    except FileNotFoundError:
+        raise GdiffError("git is not installed.") from None
+    return result.returncode, result.stdout
+
+
 def _run(*args: str) -> tuple[int, str]:
     """Run git and return (exit code, stdout).
 
     Output is decoded by hand instead of using text=True, because text mode
     would turn CRLF into LF and silently alter diffs of Windows files.
     """
-    try:
-        result = subprocess.run(["git", *args], capture_output=True, check=False)
-    except FileNotFoundError:
-        raise GdiffError("git is not installed.") from None
-    return result.returncode, result.stdout.decode(_OUTPUT_ENCODING, "replace")
+    code, stdout = _run_bytes(*args)
+    return code, stdout.decode(_OUTPUT_ENCODING, "replace")
 
 
 def _run_checked(*args: str) -> str:
