@@ -3,6 +3,7 @@
 import os
 import re
 import shutil
+import stat
 import sys
 from importlib import resources
 from pathlib import Path
@@ -59,7 +60,7 @@ def existing_project_rule(name: str) -> Path | None:
         return None
     candidate = entry / RULE_FILENAME
     try:
-        return candidate if candidate.is_file() else None
+        return candidate if _is_file(candidate) else None
     except OSError as exc:
         raise GdiffError(f"Cannot read rule file {candidate}: {exc}") from None
 
@@ -98,12 +99,12 @@ def list_projects() -> list[str]:
     """Return sorted names of projects that contain a rule.txt."""
     root = projects_dir()
     try:
-        if not root.is_dir():
+        if not _is_dir(root):
             return []
         return sorted(
             entry.name
             for entry in root.iterdir()
-            if entry.is_dir() and (entry / RULE_FILENAME).is_file()
+            if _is_dir(entry) and _is_file(entry / RULE_FILENAME)
         )
     except OSError as exc:
         raise GdiffError(f"Cannot read projects directory {root}: {exc}") from None
@@ -198,16 +199,30 @@ def _is_valid_project_name(name: str) -> bool:
     return not any(sep in name for sep in seps)
 
 
+def _is_dir(path: Path) -> bool:
+    try:
+        return stat.S_ISDIR(os.stat(path).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
+def _is_file(path: Path) -> bool:
+    try:
+        return stat.S_ISREG(os.stat(path).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
 def _exact_project_entry(name: str) -> Path | None:
     """Find a project directory matching name with exact case on every OS."""
     if not _is_valid_project_name(name):
         return None
     root = projects_dir()
     try:
-        if not root.is_dir():
+        if not _is_dir(root):
             return None
         for entry in root.iterdir():
-            if entry.name == name and entry.is_dir():
+            if entry.name == name and _is_dir(entry):
                 return entry
     except OSError as exc:
         raise GdiffError(f"Cannot read projects directory {root}: {exc}") from None

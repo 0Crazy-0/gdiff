@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -211,14 +212,16 @@ def test_copy_with_project_rule_falls_back_to_full_id_when_another_project_is_un
     project_rule.write_text("Project rule\n", encoding="utf-8", newline="")
     blocked_rule = rules.project_rule_path("other-12345678")
     blocked_rule.parent.mkdir(parents=True)
-    real_is_file = Path.is_file
+    real_stat = os.stat
 
-    def fail_other_probe(self: Path) -> bool:
-        if self == blocked_rule:
+    def fail_other_probe(
+        path: os.PathLike[str] | str, *args: object, **kwargs: object
+    ) -> os.stat_result:
+        if Path(path) == blocked_rule:
             raise PermissionError("permission denied")
-        return real_is_file(self)
+        return real_stat(path, *args, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(Path, "is_file", fail_other_probe)
+    monkeypatch.setattr(os, "stat", fail_other_probe)
     monkeypatch.setattr(git, "project_name", lambda: "gdiff-96bfbde7")
 
     code = generate.run(_args())
