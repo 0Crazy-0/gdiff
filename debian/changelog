@@ -1,3 +1,11 @@
+gdiff (2.1.0-1) unstable; urgency=low
+
+  * Add per-project rule files and the gdiff project command.
+  * Add -w / --with-message and -i / --info flags to copy a commit with its message.
+  * Update docs, help text, and tests for the new features.
+
+ -- crazy <0crazy.dev@gmail.com>  Sun, 20 Dec 2026 12:00:00 -0500
+
 gdiff (2.0.0-1) unstable; urgency=low
 
   * Rewrite gdiff in Python and ship it as a regular Python package.

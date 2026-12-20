@@ -1,5 +1,5 @@
 Name:           gdiff
-Version:        2.0.0
+Version:        2.1.0
 Release:        1%{?dist}
 Summary:        CLI tool to copy git diffs and a rule file to the clipboard
 
@@ -41,6 +41,11 @@ conventional commit message.
 %{_bindir}/gdiff
 
 %changelog
+* Sun Dec 20 2026 crazy <0crazy.dev@gmail.com> - 2.1.0-1
+- Add per-project rule files and the gdiff project command
+- Add -w / --with-message and -i / --info flags to copy a commit with its message
+- Update docs, help text, and tests for the new features
+
 * Fri Dec 04 2026 crazy <0crazy.dev@gmail.com> - 2.0.0-1
 - Rewrite gdiff in Python and ship it as a regular Python package
 - Remove the bash and PowerShell scripts
