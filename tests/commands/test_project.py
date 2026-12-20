@@ -276,6 +276,35 @@ def test_remove_fails_when_the_project_is_missing(env: _Env) -> None:
     assert env.removed == []
 
 
+def test_remove_fails_when_multiple_projects_match(
+    env: _Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rules, "find_projects", lambda name: ["alpha-11111111", "alpha-22222222"])
+
+    with pytest.raises(GdiffError) as excinfo:
+        project.run_remove("alpha")
+
+    assert str(excinfo.value) == "Multiple projects match 'alpha': alpha-11111111, alpha-22222222."
+    assert excinfo.value.hint == "Specify the full project name with its hash."
+    assert env.confirms == []
+    assert env.removed == []
+
+
+def test_remove_fails_when_the_project_disappears_before_opening(
+    env: _Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rules, "find_projects", lambda name: [PROJECT_NAME])
+    env.existing_dir = None
+
+    with pytest.raises(GdiffError) as excinfo:
+        project.run_remove(PROJECT_NAME)
+
+    assert str(excinfo.value) == f"Project '{PROJECT_NAME}' not found."
+    assert excinfo.value.hint == "Run 'gdiff project list' to see existing projects."
+    assert env.confirms == []
+    assert env.removed == []
+
+
 def test_remove_asks_and_deletes_when_confirmed(
     env: _Env, capsys: pytest.CaptureFixture[str]
 ) -> None:
