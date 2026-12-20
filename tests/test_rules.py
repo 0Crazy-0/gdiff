@@ -734,6 +734,15 @@ def test_project_label_uses_full_id_when_display_name_matches_an_existing_projec
     assert rules.project_label("alpha-11111111-22222222") == "alpha-11111111-22222222"
 
 
+def test_project_label_uses_full_id_when_sole_match_is_a_different_project(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(rules, "list_projects", lambda: ["alpha-22222222"])
+
+    assert rules.project_label("alpha-11111111") == "alpha-11111111"
+
+
 class _Paths:
     """The built-in rule and the user rule the fake path helpers return."""
 
