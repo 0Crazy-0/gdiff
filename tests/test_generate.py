@@ -203,6 +203,31 @@ def test_copy_with_hashed_project_rule_shows_hash_when_ambiguous(
     assert capsys.readouterr().out == "✓ Diff with rule 'gdiff-96bfbde7' copied to clipboard\n"
 
 
+def test_copy_with_project_rule_falls_back_to_full_id_when_another_project_is_unreadable(
+    env: _Env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project_rule = rules.project_rule_path("gdiff-96bfbde7")
+    project_rule.parent.mkdir(parents=True)
+    project_rule.write_text("Project rule\n", encoding="utf-8", newline="")
+    blocked_rule = rules.project_rule_path("other-12345678")
+    blocked_rule.parent.mkdir(parents=True)
+    real_is_file = Path.is_file
+
+    def fail_other_probe(self: Path) -> bool:
+        if self == blocked_rule:
+            raise PermissionError("permission denied")
+        return real_is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", fail_other_probe)
+    monkeypatch.setattr(git, "project_name", lambda: "gdiff-96bfbde7")
+
+    code = generate.run(_args())
+
+    assert code == 0
+    assert env.copied == [f"{STAGED_DIFF}\n\nProject rule\n"]
+    assert capsys.readouterr().out == "✓ Diff with rule 'gdiff-96bfbde7' copied to clipboard\n"
+
+
 def test_copy_with_user_rule(
     env: _Env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
