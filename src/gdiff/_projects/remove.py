@@ -248,9 +248,7 @@ def _remove_project_by_fd(root: Path, name: str, expected: _project_rules.Projec
             name, expected.path, stage_dir, exc, restored=restored
         ) from None
     except BaseException:
-        _cleanup_failed_stage_fd(
-            stage_fd, entry_name, expected._parent_fd, name, renamed=renamed
-        )
+        _cleanup_failed_stage_fd(stage_fd, entry_name, expected._parent_fd, name, renamed=renamed)
         raise
     finally:
         _fs._close_fd(stage_fd)

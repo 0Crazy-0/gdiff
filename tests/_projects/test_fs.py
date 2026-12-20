@@ -59,9 +59,7 @@ def test_rmtree_or_error_uses_display_path(monkeypatch: pytest.MonkeyPatch, tmp_
     monkeypatch.setattr(_fs.shutil, "rmtree", lambda path: None)
     assert _fs._rmtree_or_error(staged, display_path=public) == public
 
-    monkeypatch.setattr(
-        _fs.shutil, "rmtree", lambda path: (_ for _ in ()).throw(OSError("denied"))
-    )
+    monkeypatch.setattr(_fs.shutil, "rmtree", lambda path: (_ for _ in ()).throw(OSError("denied")))
     with pytest.raises(GdiffError) as excinfo:
         _fs._rmtree_or_error(staged, display_path=public)
     assert str(excinfo.value) == f"Cannot remove project directory {public}: denied"
@@ -340,9 +338,7 @@ def test_restore_if_absent_fd_returns_false_when_rename_or_stat_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(_fs.os, "stat", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError()))
-    monkeypatch.setattr(
-        _fs.os, "rename", lambda *a, **k: (_ for _ in ()).throw(OSError("denied"))
-    )
+    monkeypatch.setattr(_fs.os, "rename", lambda *a, **k: (_ for _ in ()).throw(OSError("denied")))
     assert _fs._restore_if_absent_fd(12, "target", 10, "app") is False
 
     monkeypatch.setattr(_fs.os, "stat", lambda *a, **k: (_ for _ in ()).throw(OSError("denied")))
@@ -358,9 +354,7 @@ def test_restore_if_absent_path_returns_false_when_rename_or_lstat_fails(
     src = tmp_path / "staged"
     dst = tmp_path / "app"
     monkeypatch.setattr(_fs.os, "lstat", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError()))
-    monkeypatch.setattr(
-        _fs.os, "rename", lambda *a, **k: (_ for _ in ()).throw(OSError("denied"))
-    )
+    monkeypatch.setattr(_fs.os, "rename", lambda *a, **k: (_ for _ in ()).throw(OSError("denied")))
     assert _fs._restore_if_absent_path(src, dst) is False
 
     monkeypatch.setattr(_fs.os, "lstat", lambda *a, **k: (_ for _ in ()).throw(OSError("denied")))
@@ -390,9 +384,7 @@ def test_remove_dir_contents_defers_named_entry_until_last(
 
     unlinked: list[tuple[str, int]] = []
     monkeypatch.setattr(_fs.os, "scandir", lambda fd: FakeScandir())
-    monkeypatch.setattr(
-        _fs.os, "unlink", lambda name, *, dir_fd: unlinked.append((name, dir_fd))
-    )
+    monkeypatch.setattr(_fs.os, "unlink", lambda name, *, dir_fd: unlinked.append((name, dir_fd)))
 
     _fs._remove_dir_contents(10, defer_name="keep.txt")
 

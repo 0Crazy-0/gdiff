@@ -25,15 +25,11 @@ _REQUIRES_DIR_FD = pytest.mark.skipif(
 RULE_TEXT = "Write a short commit message in the imperative mood.\n"
 
 
-def _remove_by_fd(
-    name: str, expected: _project_rules.ProjectTarget
-) -> Path:
+def _remove_by_fd(name: str, expected: _project_rules.ProjectTarget) -> Path:
     return _project_remove._remove_project_by_fd(rules.projects_dir(), name, expected)
 
 
-def _remove_by_path(
-    name: str, expected: _project_rules.ProjectTarget
-) -> Path:
+def _remove_by_path(name: str, expected: _project_rules.ProjectTarget) -> Path:
     target = None if expected._stage_name is not None else rules.existing_project_dir(name)
     return _project_remove._remove_project_by_path(target, name, expected)
 
@@ -350,7 +346,9 @@ def test_remove_project_by_path_staging_and_error_contracts(
     project_dir = tmp_path / rules.PROJECTS_DIRNAME / "app"
     project_dir.mkdir(parents=True)
     st = os.lstat(project_dir)
-    expected = _project_rules.ProjectTarget(name="app", path=project_dir, dev=st.st_dev, ino=st.st_ino)
+    expected = _project_rules.ProjectTarget(
+        name="app", path=project_dir, dev=st.st_dev, ino=st.st_ino
+    )
     stage_dir = project_dir.parent / ".gdiff-remove-test"
     events: list[tuple[object, ...]] = []
 
@@ -646,10 +644,7 @@ def _path_target(tmp_path: Path, **kwargs: object) -> _project_rules.ProjectTarg
 
 
 def test_encode_remove_meta_produces_compact_utf8_json() -> None:
-    assert (
-        _project_remove._encode_remove_meta("app", 12, 34)
-        == b'{"name":"app","dev":12,"ino":34}'
-    )
+    assert _project_remove._encode_remove_meta("app", 12, 34) == b'{"name":"app","dev":12,"ino":34}'
 
 
 def test_encode_remove_meta_requests_utf8_codec(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -679,9 +674,7 @@ def test_write_remove_meta_fd_uses_flags_mode_and_arguments(
         O_BINARY = 32
 
         @staticmethod
-        def open(
-            path: object, flags: int, mode: int = -1, *, dir_fd: int | None = None
-        ) -> int:
+        def open(path: object, flags: int, mode: int = -1, *, dir_fd: int | None = None) -> int:
             events.append(("open", path, flags, mode, dir_fd))
             return 42
 
@@ -699,9 +692,7 @@ def test_write_remove_meta_fd_uses_flags_mode_and_arguments(
         "_encode_remove_meta",
         lambda *args: events.append(("meta", args)) or b"data",
     )
-    monkeypatch.setattr(
-        _fs, "_write_all", lambda fd, data: events.append(("write", fd, data))
-    )
+    monkeypatch.setattr(_fs, "_write_all", lambda fd, data: events.append(("write", fd, data)))
 
     _project_remove._write_remove_meta_fd(12, "app", 7, 9)
 
@@ -725,16 +716,12 @@ def test_write_remove_meta_fd_closes_and_unlinks_on_error(
         O_BINARY = 32
 
         @staticmethod
-        def open(
-            path: object, flags: int, mode: int = -1, *, dir_fd: int | None = None
-        ) -> int:
+        def open(path: object, flags: int, mode: int = -1, *, dir_fd: int | None = None) -> int:
             return 42
 
     monkeypatch.setattr(_project_remove, "os", FakeOs)
     monkeypatch.setattr(_project_remove, "_encode_remove_meta", lambda *a: b"data")
-    monkeypatch.setattr(
-        _fs, "_write_all", lambda fd, data: (_ for _ in ()).throw(OSError("full"))
-    )
+    monkeypatch.setattr(_fs, "_write_all", lambda fd, data: (_ for _ in ()).throw(OSError("full")))
     closed: list[int | None] = []
     unlinked: list[tuple[object, dict[str, object]]] = []
     monkeypatch.setattr(_fs, "_close_fd", closed.append)
@@ -782,9 +769,7 @@ def test_write_remove_meta_path_uses_flags_mode_and_arguments(
         "_encode_remove_meta",
         lambda *args: events.append(("meta", args)) or b"data",
     )
-    monkeypatch.setattr(
-        _fs, "_write_all", lambda fd, data: events.append(("write", fd, data))
-    )
+    monkeypatch.setattr(_fs, "_write_all", lambda fd, data: events.append(("write", fd, data)))
     stage_dir = tmp_path / "stage"
 
     _project_remove._write_remove_meta_path(stage_dir, "app", 7, 9)
@@ -814,9 +799,7 @@ def test_write_remove_meta_path_closes_and_unlinks_on_error(
 
     monkeypatch.setattr(_project_remove, "os", FakeOs)
     monkeypatch.setattr(_project_remove, "_encode_remove_meta", lambda *a: b"data")
-    monkeypatch.setattr(
-        _fs, "_write_all", lambda fd, data: (_ for _ in ()).throw(OSError("full"))
-    )
+    monkeypatch.setattr(_fs, "_write_all", lambda fd, data: (_ for _ in ()).throw(OSError("full")))
     closed: list[int | None] = []
     unlinked: list[object] = []
     monkeypatch.setattr(_fs, "_close_fd", closed.append)
@@ -869,12 +852,12 @@ def test_read_remove_meta_rejects_invalid_identity_values(
 ) -> None:
     raw: dict[str, object] = {"name": "app", "dev": 11, "ino": 22}
     raw[field] = bad_value
-    (tmp_path / _project_remove._REMOVE_META_NAME).write_text(
-        json.dumps(raw), encoding="utf-8"
-    )
+    (tmp_path / _project_remove._REMOVE_META_NAME).write_text(json.dumps(raw), encoding="utf-8")
 
-    assert _project_remove._read_remove_meta(tmp_path) == ("app", None, 22) if field == "dev" else (
-        _project_remove._read_remove_meta(tmp_path) == ("app", 11, None)
+    assert (
+        _project_remove._read_remove_meta(tmp_path) == ("app", None, 22)
+        if field == "dev"
+        else (_project_remove._read_remove_meta(tmp_path) == ("app", 11, None))
     )
 
 
@@ -1025,9 +1008,7 @@ def test_pending_project_target_wraps_lstat_oserror_with_args(
     with pytest.raises(GdiffError, match="wrapped"):
         _project_remove._pending_project_target(tmp_path, "app")
 
-    assert calls == [
-        (("app", tmp_path / "app", stage_dir, error), {"restored": False})
-    ]
+    assert calls == [(("app", tmp_path / "app", stage_dir, error), {"restored": False})]
 
 
 @pytest.mark.parametrize(
@@ -1106,9 +1087,7 @@ def test_write_remove_meta_fd_defaults_o_binary_to_zero(monkeypatch: pytest.Monk
         O_NOFOLLOW = 16
 
         @staticmethod
-        def open(
-            path: object, flags: int, mode: int = -1, *, dir_fd: int | None = None
-        ) -> int:
+        def open(path: object, flags: int, mode: int = -1, *, dir_fd: int | None = None) -> int:
             seen.append(("open", path, flags, mode, dir_fd))
             return 42
 
@@ -1171,7 +1150,9 @@ def test_cleanup_failed_stage_fd_without_stage_fd(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(_fs, "_restore_if_absent_fd", lambda *a: restored_calls.append(a) or False)
     monkeypatch.setattr(_fs, "_unlink_quietly", lambda *a, **k: unlink_calls.append((a, k)))
 
-    assert _project_remove._cleanup_failed_stage_fd(None, "target", 10, "app", renamed=True) is False
+    assert (
+        _project_remove._cleanup_failed_stage_fd(None, "target", 10, "app", renamed=True) is False
+    )
     assert restored_calls == []
     assert unlink_calls == []
 
@@ -1218,7 +1199,9 @@ def test_cleanup_failed_stage_path_without_stage_dir(
 ) -> None:
     restored_calls: list[object] = []
     unlink_calls: list[object] = []
-    monkeypatch.setattr(_fs, "_restore_if_absent_path", lambda *a: restored_calls.append(a) or False)
+    monkeypatch.setattr(
+        _fs, "_restore_if_absent_path", lambda *a: restored_calls.append(a) or False
+    )
     monkeypatch.setattr(_fs, "_unlink_quietly", lambda *a, **k: unlink_calls.append((a, k)))
 
     assert (
@@ -1236,9 +1219,7 @@ def test_cleanup_failed_stage_path_requires_renamed_and_staged_target(
 ) -> None:
     restored_calls: list[object] = []
     unlink_calls: list[object] = []
-    monkeypatch.setattr(
-        _fs, "_restore_if_absent_path", lambda *a: restored_calls.append(a) or True
-    )
+    monkeypatch.setattr(_fs, "_restore_if_absent_path", lambda *a: restored_calls.append(a) or True)
     monkeypatch.setattr(_fs, "_unlink_quietly", lambda *a, **k: unlink_calls.append((a, k)))
     stage_dir = tmp_path / "stage"
     staged = stage_dir / "target"
@@ -1253,8 +1234,7 @@ def test_cleanup_failed_stage_path_requires_renamed_and_staged_target(
 
     unlink_calls.clear()
     assert (
-        _project_remove._cleanup_failed_stage_path(stage_dir, None, target, renamed=True)
-        is False
+        _project_remove._cleanup_failed_stage_path(stage_dir, None, target, renamed=True) is False
     )
     assert restored_calls == []
     assert unlink_calls == []
@@ -1275,8 +1255,7 @@ def test_cleanup_failed_stage_path_unlinks_meta_based_on_renamed_and_restored(
     target = tmp_path / "app"
 
     assert (
-        _project_remove._cleanup_failed_stage_path(stage_dir, staged, target, renamed=True)
-        is False
+        _project_remove._cleanup_failed_stage_path(stage_dir, staged, target, renamed=True) is False
     )
     assert restored_calls == [(staged, target)]
     assert unlink_calls == []
@@ -1284,8 +1263,7 @@ def test_cleanup_failed_stage_path_unlinks_meta_based_on_renamed_and_restored(
     unlink_calls.clear()
     restore_result = True
     assert (
-        _project_remove._cleanup_failed_stage_path(stage_dir, staged, target, renamed=True)
-        is True
+        _project_remove._cleanup_failed_stage_path(stage_dir, staged, target, renamed=True) is True
     )
     assert unlink_calls == [((stage_dir / "operation.json",), {})]
 
@@ -1458,9 +1436,7 @@ def test_remove_project_by_fd_file_not_found_after_rename_unlinks_meta(
         "_remove_dir_contents",
         lambda *a, **k: (_ for _ in ()).throw(error),
     )
-    monkeypatch.setattr(
-        _fs, "_unlink_quietly", lambda *a, **k: unlink_calls.append((a, k))
-    )
+    monkeypatch.setattr(_fs, "_unlink_quietly", lambda *a, **k: unlink_calls.append((a, k)))
     monkeypatch.setattr(_fs, "_close_fd", lambda fd: None)
     monkeypatch.setattr(_fs, "_rmdir_quietly", lambda *a, **k: None)
 
@@ -1489,9 +1465,7 @@ def test_remove_project_by_fd_file_not_found_before_rename_skips_meta_unlink(
         "rename",
         lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not rename")),
     )
-    monkeypatch.setattr(
-        _fs, "_unlink_quietly", lambda *a, **k: unlink_calls.append((a, k))
-    )
+    monkeypatch.setattr(_fs, "_unlink_quietly", lambda *a, **k: unlink_calls.append((a, k)))
     monkeypatch.setattr(_fs, "_close_fd", lambda fd: None)
     monkeypatch.setattr(_fs, "_rmdir_quietly", lambda *a, **k: None)
 
@@ -1635,13 +1609,9 @@ def test_resume_remove_project_by_fd_missing_stage_on_open(
             open=lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("gone")),
         ),
     )
-    monkeypatch.setattr(
-        _fs, "_unlink_quietly", lambda *a, **k: unlink_calls.append((a, k))
-    )
+    monkeypatch.setattr(_fs, "_unlink_quietly", lambda *a, **k: unlink_calls.append((a, k)))
     monkeypatch.setattr(_fs, "_close_fd", lambda fd: close_calls.append(fd))
-    monkeypatch.setattr(
-        _fs, "_rmdir_quietly", lambda *a, **k: rmdir_calls.append((a, k))
-    )
+    monkeypatch.setattr(_fs, "_rmdir_quietly", lambda *a, **k: rmdir_calls.append((a, k)))
 
     with pytest.raises(GdiffError) as excinfo:
         _project_remove._resume_remove_project_by_fd("app", expected)
@@ -1668,13 +1638,9 @@ def test_resume_remove_project_by_fd_missing_staged_target_unlinks_meta(
         stat=lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("gone")),
     )
     monkeypatch.setattr(_project_remove, "os", fake_os)
-    monkeypatch.setattr(
-        _fs, "_unlink_quietly", lambda *a, **k: unlink_calls.append((a, k))
-    )
+    monkeypatch.setattr(_fs, "_unlink_quietly", lambda *a, **k: unlink_calls.append((a, k)))
     monkeypatch.setattr(_fs, "_close_fd", lambda fd: close_calls.append(fd))
-    monkeypatch.setattr(
-        _fs, "_rmdir_quietly", lambda *a, **k: rmdir_calls.append((a, k))
-    )
+    monkeypatch.setattr(_fs, "_rmdir_quietly", lambda *a, **k: rmdir_calls.append((a, k)))
 
     with pytest.raises(GdiffError) as excinfo:
         _project_remove._resume_remove_project_by_fd("app", expected)
@@ -1711,9 +1677,7 @@ def test_resume_remove_project_by_fd_wraps_stat_oserror(
         lambda *a, **k: wrapper_calls.append((a, k)) or GdiffError("wrapped"),
     )
     monkeypatch.setattr(_fs, "_close_fd", lambda fd: close_calls.append(fd))
-    monkeypatch.setattr(
-        _fs, "_rmdir_quietly", lambda *a, **k: rmdir_calls.append((a, k))
-    )
+    monkeypatch.setattr(_fs, "_rmdir_quietly", lambda *a, **k: rmdir_calls.append((a, k)))
 
     with pytest.raises(GdiffError, match="wrapped"):
         _project_remove._resume_remove_project_by_fd("app", expected)
@@ -1737,9 +1701,7 @@ def test_resume_remove_project_by_fd_rejects_changed_target_with_name(
             O_DIRECTORY=2,
             O_NOFOLLOW=4,
             open=lambda *a, **k: 12,
-            stat=lambda *a, **k: SimpleNamespace(
-                st_mode=stat.S_IFDIR | 0o755, st_dev=9, st_ino=2
-            ),
+            stat=lambda *a, **k: SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_dev=9, st_ino=2),
         ),
     )
     monkeypatch.setattr(_fs, "_close_fd", lambda fd: None)
@@ -1769,9 +1731,7 @@ def test_remove_staged_dir_path_changed_target_cleanup_args(
         _project_remove,
         "os",
         SimpleNamespace(
-            lstat=lambda path: SimpleNamespace(
-                st_mode=stat.S_IFLNK | 0o777, st_dev=1, st_ino=2
-            )
+            lstat=lambda path: SimpleNamespace(st_mode=stat.S_IFLNK | 0o777, st_dev=1, st_ino=2)
         ),
     )
     monkeypatch.setattr(
@@ -1781,9 +1741,7 @@ def test_remove_staged_dir_path_changed_target_cleanup_args(
     )
 
     with pytest.raises(GdiffError) as excinfo:
-        _project_remove._remove_staged_dir_path(
-            "app", target, stage_dir, staged_target, expected
-        )
+        _project_remove._remove_staged_dir_path("app", target, stage_dir, staged_target, expected)
 
     assert str(excinfo.value) == "Project 'app' changed while waiting for confirmation."
     assert cleanup_calls == [((stage_dir, staged_target, target), {"renamed": True})]
@@ -1801,9 +1759,7 @@ def test_remove_staged_dir_path_success_contract(
         _project_remove,
         "os",
         SimpleNamespace(
-            lstat=lambda path: SimpleNamespace(
-                st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=2
-            )
+            lstat=lambda path: SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=2)
         ),
     )
     monkeypatch.setattr(
@@ -1867,9 +1823,7 @@ def test_remove_project_by_path_error_before_rename_cleanup_and_wrap_args(
         _project_remove,
         "os",
         SimpleNamespace(
-            lstat=lambda path: SimpleNamespace(
-                st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=2
-            ),
+            lstat=lambda path: SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=2),
             rename=lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not rename")),
         ),
     )
@@ -1887,9 +1841,7 @@ def test_remove_project_by_path_error_before_rename_cleanup_and_wrap_args(
         "_project_remove_failed_error",
         lambda *a, **k: wrapper_calls.append((a, k)) or GdiffError("wrapped"),
     )
-    monkeypatch.setattr(
-        _fs, "_rmdir_quietly", lambda *a, **k: rmdir_calls.append((a, k))
-    )
+    monkeypatch.setattr(_fs, "_rmdir_quietly", lambda *a, **k: rmdir_calls.append((a, k)))
 
     with pytest.raises(GdiffError, match="wrapped"):
         _project_remove._remove_project_by_path(target, "app", expected)
@@ -1913,9 +1865,7 @@ def test_remove_project_by_path_gdiff_error_after_rename_cleans_and_wraps(
         _project_remove,
         "os",
         SimpleNamespace(
-            lstat=lambda path: SimpleNamespace(
-                st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=2
-            ),
+            lstat=lambda path: SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=2),
             rename=lambda *a, **k: None,
         ),
     )
@@ -1942,9 +1892,7 @@ def test_remove_project_by_path_gdiff_error_after_rename_cleans_and_wraps(
         _project_remove._remove_project_by_path(target, "app", expected)
 
     assert cleanup_calls == [((stage_dir, staged_target, target), {"renamed": True})]
-    assert wrapper_calls == [
-        (("app", target, stage_dir, inner), {"restored": False})
-    ]
+    assert wrapper_calls == [(("app", target, stage_dir, inner), {"restored": False})]
     assert wrapper_calls[0][0][3] is inner
 
 
@@ -1960,9 +1908,7 @@ def test_remove_project_by_path_file_not_found_before_rename_skips_unlink(
         _project_remove,
         "os",
         SimpleNamespace(
-            lstat=lambda path: SimpleNamespace(
-                st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=2
-            ),
+            lstat=lambda path: SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=2),
             rename=lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not rename")),
         ),
     )
@@ -1970,9 +1916,7 @@ def test_remove_project_by_path_file_not_found_before_rename_skips_unlink(
     monkeypatch.setattr(
         _project_remove, "_write_remove_meta_path", lambda *a, **k: (_ for _ in ()).throw(error)
     )
-    monkeypatch.setattr(
-        _fs, "_unlink_quietly", lambda *a, **k: unlink_calls.append((a, k))
-    )
+    monkeypatch.setattr(_fs, "_unlink_quietly", lambda *a, **k: unlink_calls.append((a, k)))
     monkeypatch.setattr(_fs, "_rmdir_quietly", lambda *a, **k: None)
 
     with pytest.raises(GdiffError) as excinfo:
@@ -1995,9 +1939,7 @@ def test_remove_project_by_path_file_not_found_after_rename_unlinks_meta(
         _project_remove,
         "os",
         SimpleNamespace(
-            lstat=lambda path: SimpleNamespace(
-                st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=2
-            ),
+            lstat=lambda path: SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=2),
             rename=lambda *a, **k: None,
         ),
     )
@@ -2008,9 +1950,7 @@ def test_remove_project_by_path_file_not_found_after_rename_unlinks_meta(
         "_remove_staged_dir_path",
         lambda *a, **k: (_ for _ in ()).throw(error),
     )
-    monkeypatch.setattr(
-        _fs, "_unlink_quietly", lambda *a, **k: unlink_calls.append((a, k))
-    )
+    monkeypatch.setattr(_fs, "_unlink_quietly", lambda *a, **k: unlink_calls.append((a, k)))
     monkeypatch.setattr(_fs, "_rmdir_quietly", lambda *a, **k: None)
 
     with pytest.raises(GdiffError) as excinfo:
@@ -2033,9 +1973,7 @@ def test_remove_project_by_path_keyboard_interrupt_cleanup_args(
         _project_remove,
         "os",
         SimpleNamespace(
-            lstat=lambda path: SimpleNamespace(
-                st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=2
-            ),
+            lstat=lambda path: SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=2),
             rename=lambda *a, **k: None,
         ),
     )
@@ -2074,8 +2012,10 @@ def test_resume_remove_project_by_path_success_contract(
         _project_remove,
         "os",
         SimpleNamespace(
-            lstat=lambda path: calls.append(("lstat", path))
-            or SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=2)
+            lstat=lambda path: (
+                calls.append(("lstat", path))
+                or SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=2)
+            )
         ),
     )
     monkeypatch.setattr(
@@ -2126,12 +2066,8 @@ def test_resume_remove_project_by_path_missing_stage_cleans_and_errors(
         "os",
         SimpleNamespace(lstat=lambda path: (_ for _ in ()).throw(FileNotFoundError("gone"))),
     )
-    monkeypatch.setattr(
-        _fs, "_unlink_quietly", lambda *a, **k: unlink_calls.append((a, k))
-    )
-    monkeypatch.setattr(
-        _fs, "_rmdir_quietly", lambda *a, **k: rmdir_calls.append((a, k))
-    )
+    monkeypatch.setattr(_fs, "_unlink_quietly", lambda *a, **k: unlink_calls.append((a, k)))
+    monkeypatch.setattr(_fs, "_rmdir_quietly", lambda *a, **k: rmdir_calls.append((a, k)))
 
     with pytest.raises(GdiffError) as excinfo:
         _project_remove._resume_remove_project_by_path("app", expected)
@@ -2161,16 +2097,12 @@ def test_resume_remove_project_by_path_wraps_lstat_oserror(
         "_project_remove_failed_error",
         lambda *a, **k: wrapper_calls.append((a, k)) or GdiffError("wrapped"),
     )
-    monkeypatch.setattr(
-        _fs, "_rmdir_quietly", lambda *a, **k: rmdir_calls.append((a, k))
-    )
+    monkeypatch.setattr(_fs, "_rmdir_quietly", lambda *a, **k: rmdir_calls.append((a, k)))
 
     with pytest.raises(GdiffError, match="wrapped"):
         _project_remove._resume_remove_project_by_path("app", expected)
 
-    assert wrapper_calls == [
-        (("app", target, stage_dir, error), {"restored": False})
-    ]
+    assert wrapper_calls == [(("app", target, stage_dir, error), {"restored": False})]
     assert wrapper_calls[0][0][3] is error
     assert rmdir_calls == []
 
@@ -2194,9 +2126,7 @@ def test_resume_remove_project_by_path_rejects_changed_dir(
     monkeypatch.setattr(
         _project_remove,
         "os",
-        SimpleNamespace(
-            lstat=lambda path: SimpleNamespace(st_mode=mode, st_dev=dev, st_ino=ino)
-        ),
+        SimpleNamespace(lstat=lambda path: SimpleNamespace(st_mode=mode, st_dev=dev, st_ino=ino)),
     )
     monkeypatch.setattr(_fs, "_remove_non_matching_entries_path", lambda *a, **k: None)
     monkeypatch.setattr(_fs, "_rmtree_or_error", lambda *a, **k: None)
@@ -2224,9 +2154,7 @@ def test_resume_remove_project_by_path_wraps_gdiff_error(
         _project_remove,
         "os",
         SimpleNamespace(
-            lstat=lambda path: SimpleNamespace(
-                st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=2
-            )
+            lstat=lambda path: SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=2)
         ),
     )
     monkeypatch.setattr(_fs, "_remove_non_matching_entries_path", lambda *a, **k: None)
@@ -2245,9 +2173,7 @@ def test_resume_remove_project_by_path_wraps_gdiff_error(
     with pytest.raises(GdiffError, match="wrapped"):
         _project_remove._resume_remove_project_by_path("app", expected)
 
-    assert wrapper_calls == [
-        (("app", target, stage_dir, error), {"restored": False})
-    ]
+    assert wrapper_calls == [(("app", target, stage_dir, error), {"restored": False})]
     assert wrapper_calls[0][0][3] is error
 
 
@@ -2263,9 +2189,7 @@ def test_resume_remove_project_by_path_wraps_oserror(
         _project_remove,
         "os",
         SimpleNamespace(
-            lstat=lambda path: SimpleNamespace(
-                st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=2
-            )
+            lstat=lambda path: SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=2)
         ),
     )
     monkeypatch.setattr(_fs, "_remove_non_matching_entries_path", lambda *a, **k: None)
@@ -2284,7 +2208,5 @@ def test_resume_remove_project_by_path_wraps_oserror(
     with pytest.raises(GdiffError, match="wrapped"):
         _project_remove._resume_remove_project_by_path("app", expected)
 
-    assert wrapper_calls == [
-        (("app", target, stage_dir, error), {"restored": False})
-    ]
+    assert wrapper_calls == [(("app", target, stage_dir, error), {"restored": False})]
     assert wrapper_calls[0][0][3] is error

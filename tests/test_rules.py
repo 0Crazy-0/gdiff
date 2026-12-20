@@ -1663,9 +1663,7 @@ def test_open_project_dir_fd_pending_uses_flags_and_returns_open_target(
     open_calls: list[tuple[object, int, int | None]] = []
     real_open = os.open
 
-    def recording_open(
-        path: object, flags: int, *args: object, **kwargs: object
-    ) -> int:
+    def recording_open(path: object, flags: int, *args: object, **kwargs: object) -> int:
         open_calls.append((path, flags, kwargs.get("dir_fd")))  # type: ignore[arg-type]
         return real_open(path, flags, *args, **kwargs)  # type: ignore[arg-type]
 
@@ -1737,7 +1735,9 @@ def test_open_project_dir_fd_pending_rejects_mismatched_identity(
         rules._close_fd(parent_fd)
 
 
-def test_open_project_dir_fd_requires_both_exact_fds(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_open_project_dir_fd_requires_both_exact_fds(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     monkeypatch.setattr(rules, "_open_exact_project_dir_fd", lambda root, name: (10, None))
     monkeypatch.setattr(rules, "_find_pending_removals", lambda name: [])
 
@@ -1769,9 +1769,7 @@ def test_open_project_dir_fd_pending_open_error_returns_defaults(
         "_find_pending_removals",
         lambda name: [(stage_dir, "app", 1, 2)],
     )
-    monkeypatch.setattr(
-        rules.os, "open", lambda *a, **k: (_ for _ in ()).throw(OSError("denied"))
-    )
+    monkeypatch.setattr(rules.os, "open", lambda *a, **k: (_ for _ in ()).throw(OSError("denied")))
 
     assert rules._open_project_dir_fd(tmp_path, "app") == (None, None, None, None)
 

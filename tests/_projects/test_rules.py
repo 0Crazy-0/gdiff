@@ -21,22 +21,16 @@ _REQUIRES_DIR_FD = pytest.mark.skipif(
 )
 
 
-def _reset_by_fd(
-    name: str, expected: _project_rules.ProjectTarget, content: bytes
-) -> Path:
+def _reset_by_fd(name: str, expected: _project_rules.ProjectTarget, content: bytes) -> Path:
     return _project_rules._reset_project_rule_by_fd(rules.projects_dir(), name, expected, content)
 
 
-def _reset_by_path(
-    name: str, expected: _project_rules.ProjectTarget, content: bytes
-) -> Path:
+def _reset_by_path(name: str, expected: _project_rules.ProjectTarget, content: bytes) -> Path:
     return _project_rules._reset_project_rule_by_path(expected.path, name, expected, content)
 
 
 def _verify_root(name: str, parent_fd: int, *, rule: bool) -> None:
-    _project_rules._verify_projects_root_matches(
-        rules.projects_dir(), name, parent_fd, rule=rule
-    )
+    _project_rules._verify_projects_root_matches(rules.projects_dir(), name, parent_fd, rule=rule)
 
 
 @_REQUIRES_DIR_FD
@@ -781,7 +775,9 @@ def test_stat_rule_entry_uses_nofollow_and_dir_fd(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     seen: list[tuple[str, int, bool]] = []
-    expected = _project_rules.ProjectTarget(name="app", path=tmp_path / "rule.txt", dev=1, ino=2, _dir_fd=7)
+    expected = _project_rules.ProjectTarget(
+        name="app", path=tmp_path / "rule.txt", dev=1, ino=2, _dir_fd=7
+    )
     st = SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_dev=1, st_ino=2, st_nlink=1)
 
     def fake_stat(path: str, *, dir_fd: int, follow_symlinks: bool) -> object:
@@ -797,7 +793,9 @@ def test_stat_rule_entry_uses_nofollow_and_dir_fd(
 def test_stat_rule_entry_raises_missing_on_file_not_found(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    expected = _project_rules.ProjectTarget(name="app", path=tmp_path / "rule.txt", dev=1, ino=2, _dir_fd=7)
+    expected = _project_rules.ProjectTarget(
+        name="app", path=tmp_path / "rule.txt", dev=1, ino=2, _dir_fd=7
+    )
     monkeypatch.setattr(
         rules.os,
         "stat",
@@ -815,7 +813,9 @@ def test_stat_rule_entry_raises_missing_on_file_not_found(
 def test_stat_rule_entry_raises_changed_on_structural_errno(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, code: int
 ) -> None:
-    expected = _project_rules.ProjectTarget(name="app", path=tmp_path / "rule.txt", dev=1, ino=2, _dir_fd=7)
+    expected = _project_rules.ProjectTarget(
+        name="app", path=tmp_path / "rule.txt", dev=1, ino=2, _dir_fd=7
+    )
     monkeypatch.setattr(
         rules.os,
         "stat",
@@ -862,7 +862,9 @@ def test_stat_rule_entry_rejects_mismatch_or_unlinked(
     ino: int,
     nlink: int,
 ) -> None:
-    expected = _project_rules.ProjectTarget(name="app", path=tmp_path / "rule.txt", dev=1, ino=2, _dir_fd=7)
+    expected = _project_rules.ProjectTarget(
+        name="app", path=tmp_path / "rule.txt", dev=1, ino=2, _dir_fd=7
+    )
     monkeypatch.setattr(
         rules.os,
         "stat",
@@ -923,7 +925,9 @@ def test_reset_project_rule_by_path_handles_lstat_errors(
     rule_path = tmp_path / rules.PROJECTS_DIRNAME / "app" / rules.RULE_FILENAME
     rule_path.parent.mkdir(parents=True)
     rule_path.write_bytes(b"old")
-    expected = _project_rules.ProjectTarget(name="app", path=rule_path, dev=1, ino=2, dir_dev=3, dir_ino=4)
+    expected = _project_rules.ProjectTarget(
+        name="app", path=rule_path, dev=1, ino=2, dir_dev=3, dir_ino=4
+    )
 
     real_lstat = os.lstat
 
@@ -973,7 +977,9 @@ def test_reset_project_rule_by_path_rejects_changed_dir_or_file(
     rule_path = tmp_path / rules.PROJECTS_DIRNAME / "app" / rules.RULE_FILENAME
     rule_path.parent.mkdir(parents=True)
     rule_path.write_bytes(b"old")
-    expected = _project_rules.ProjectTarget(name="app", path=rule_path, dev=1, ino=2, dir_dev=10, dir_ino=20)
+    expected = _project_rules.ProjectTarget(
+        name="app", path=rule_path, dev=1, ino=2, dir_dev=10, dir_ino=20
+    )
 
     real_lstat = os.lstat
 
@@ -1116,7 +1122,9 @@ def test_reset_project_rule_by_path_preserves_mode_and_skips_unlink_on_success(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     rule_path = tmp_path / rules.RULE_FILENAME
-    expected = _project_rules.ProjectTarget(name="app", path=rule_path, dev=1, ino=2, dir_dev=3, dir_ino=4)
+    expected = _project_rules.ProjectTarget(
+        name="app", path=rule_path, dev=1, ino=2, dir_dev=3, dir_ino=4
+    )
     tmp_file = tmp_path / "tmp-rule"
     seen_modes: list[int] = []
     unlinked: list[Path] = []
@@ -1152,7 +1160,9 @@ def test_verify_rule_path_matches_handles_errors_and_non_dir_parent(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     rule_path = tmp_path / rules.RULE_FILENAME
-    expected = _project_rules.ProjectTarget(name="app", path=rule_path, dev=1, ino=2, dir_dev=10, dir_ino=20)
+    expected = _project_rules.ProjectTarget(
+        name="app", path=rule_path, dev=1, ino=2, dir_dev=10, dir_ino=20
+    )
     monkeypatch.setattr(
         rules.os, "lstat", lambda path: (_ for _ in ()).throw(FileNotFoundError("gone"))
     )
