@@ -180,6 +180,8 @@ def test_main_help_text() -> None:
         "",
         "FLAGS",
         "  -c, --commit [REF]    Diff of a commit: position, hash or ref (default: 1 = latest)",
+        "  -w, --with-message    With -c, copy the message before the diff, without the rule",
+        "  -i, --info            With -w or 'message', add the hash, author and date",
         "  -r, --rule <file>     Use a custom rule file (.txt)",
         "  -p, --print           Print the output instead of copying to clipboard",
         "  -d, --diff-only       Copy only the diff, without the rule",
