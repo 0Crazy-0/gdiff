@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from gdiff import rules
+from gdiff import rules, ui
 from gdiff.errors import GdiffError
 
 RULE_TEXT = "Write a short commit message in the imperative mood.\n"
@@ -588,7 +588,7 @@ def test_check_rule_escapes_control_characters_in_empty_rule_error(tmp_path: Pat
     with pytest.raises(GdiffError) as excinfo:
         rules.check_rule(rule, is_project=True)
 
-    expected = f"Rule file is empty: {tmp_path}/repo\\x1b[31m\\r-1234abcd/{rules.RULE_FILENAME}"
+    expected = f"Rule file is empty: {ui.safe_text(rule)}"
     assert str(excinfo.value) == expected
     assert "\x1b" not in str(excinfo.value)
     assert "\r" not in str(excinfo.value)
@@ -601,9 +601,7 @@ def test_check_rule_escapes_control_characters_in_stat_error(tmp_path: Path) -> 
         rules.check_rule(rule, is_project=True)
 
     message = str(excinfo.value)
-    assert message.startswith(
-        f"Cannot read rule file {tmp_path}/repo\\x1b[31m\\r-1234abcd/{rules.RULE_FILENAME}: "
-    )
+    assert message.startswith(f"Cannot read rule file {ui.safe_text(rule)}: ")
     assert "\x1b" not in message
     assert "\r" not in message
 
@@ -615,9 +613,7 @@ def test_read_rule_escapes_control_characters_in_error(tmp_path: Path) -> None:
         rules.read_rule(rule)
 
     message = str(excinfo.value)
-    assert message.startswith(
-        f"Cannot read rule file {tmp_path}/repo\\x1b[31m\\r-1234abcd/{rules.RULE_FILENAME}: "
-    )
+    assert message.startswith(f"Cannot read rule file {ui.safe_text(rule)}: ")
     assert "\x1b" not in message
     assert "\r" not in message
 

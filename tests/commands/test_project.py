@@ -372,7 +372,7 @@ def test_remove_escapes_control_characters_in_prompt_and_output(
     project.run_remove(raw_name)
 
     escaped = "bad\\x1b[31m\\rname-1234abcd"
-    assert env.confirms == [f"Remove project '{escaped}' (projects/{escaped})?"]
+    assert env.confirms == [f"Remove project '{escaped}' ({ui.safe_text(raw_dir)})?"]
     assert env.removed == [raw_name]
     assert capsys.readouterr().out == f"✓ Removed project '{escaped}'\n"
 
@@ -399,7 +399,7 @@ def test_create_escapes_control_characters_in_output(
 
     escaped = "repo\\x1b[31m-1234abcd"
     assert capsys.readouterr().out == (
-        f"✓ Created project rule for '{escaped}' at projects/{escaped}/rule.txt\n"
+        f"✓ Created project rule for '{escaped}' at {ui.safe_text(env.rule_path)}\n"
     )
 
 
@@ -417,10 +417,10 @@ def test_reset_escapes_control_characters_in_prompt_and_output(
 
     escaped = "repo\\r\\n-1234abcd"
     assert env.confirms == [
-        f"A project rule for '{escaped}' exists at projects/{escaped}/rule.txt. Overwrite?"
+        f"A project rule for '{escaped}' exists at {ui.safe_text(raw_rule)}. Overwrite?"
     ]
     assert capsys.readouterr().out == (
-        f"✓ Reset the rule for '{escaped}' to the built-in default at projects/{escaped}/rule.txt\n"
+        f"✓ Reset the rule for '{escaped}' to the built-in default at {ui.safe_text(raw_rule)}\n"
     )
 
 
