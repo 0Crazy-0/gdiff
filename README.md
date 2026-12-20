@@ -293,7 +293,7 @@ Show which global rule file is used and manage your personal rule file.
 `gdiff` evaluates which rule file to use in the following strict hierarchy (from highest priority to lowest):
 
 1. **Command-Line Override**: `--rule <file>` / `-r <file>` (must have a `.txt` extension).
-2. **Project Rule**: `~/.config/gdiff/projects/<project>/rule.txt` on Linux/macOS (respects `$XDG_CONFIG_HOME`), or `%APPDATA%\gdiff\projects\<project>\rule.txt` on Windows. Matched by exact repository directory name (worktree-aware).
+2. **Project Rule**: `~/.config/gdiff/projects/<project>/rule.txt` on Linux/macOS (respects `$XDG_CONFIG_HOME`), or `%APPDATA%\gdiff\projects\<project>\rule.txt` on Windows. Matched by the exact project ID returned by `git.project_name()` (`<name>-<hash>`, worktree-aware, where `<hash>` is an 8-character hash of the resolved git common directory), not the repository directory name alone. Use `gdiff project create` and `gdiff project path` to create and locate the rule file.
 3. **User Config**: `~/.config/gdiff/rule.txt` on Linux/macOS (respects `$XDG_CONFIG_HOME`), or `%APPDATA%\gdiff\rule.txt` on Windows. You can override the config directory on any OS with `$GDIFF_CONFIG_HOME`.
 4. **Built-in Default Rule**: The default rule packaged inside `gdiff`.
 
