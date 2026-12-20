@@ -1,15 +1,49 @@
+import hashlib
+import os
 import re
 import subprocess
+from pathlib import Path
 
 from gdiff.errors import GdiffError
 
 _OUTPUT_ENCODING = "utf-8"  # pragma: no mutate
+_MAX_COMPONENT_BYTES = 255
+_PROJECT_HASH_LENGTH = 8
+_MAX_PROJECT_NAME_BYTES = _MAX_COMPONENT_BYTES - 1 - _PROJECT_HASH_LENGTH
 
 
 def ensure_repo() -> None:
     code, _ = _run("rev-parse", "--git-dir")
     if code != 0:
         raise GdiffError("Not inside a git repository.")
+
+
+def project_name() -> str | None:
+    """Return a worktree-aware project ID (<name>-<hash>), or None outside git."""
+    code, out = _run_bytes("rev-parse", "--path-format=absolute", "--git-common-dir")
+    if code != 0:
+        return None
+    raw = out.removesuffix(b"\n")
+    if not raw.strip():
+        return None
+    common_dir = Path(os.fsdecode(raw)).resolve()
+    name = common_dir.parent.name if common_dir.name == ".git" else common_dir.name
+    if not name:
+        return None
+    digest = hashlib.sha256(os.fsencode(common_dir)).hexdigest()[:_PROJECT_HASH_LENGTH]
+    return f"{_truncate_fs_name(name, _MAX_PROJECT_NAME_BYTES)}-{digest}"
+
+
+def _truncate_fs_name(name: str, max_bytes: int) -> str:
+    kept: list[str] = []
+    size = 0
+    for ch in name:
+        ch_len = len(os.fsencode(ch))
+        if size + ch_len > max_bytes:
+            break
+        kept.append(ch)
+        size += ch_len
+    return "".join(kept)
 
 
 def has_staged() -> bool:
@@ -59,17 +93,23 @@ def commit_message(commit_hash: str, with_info: bool = False) -> str:
     return f"{header}\n\n{message}\n"
 
 
+def _run_bytes(*args: str) -> tuple[int, bytes]:
+    """Run git and return (exit code, raw stdout bytes)."""
+    try:
+        result = subprocess.run(["git", *args], capture_output=True, check=False)
+    except FileNotFoundError:
+        raise GdiffError("git is not installed.") from None
+    return result.returncode, result.stdout
+
+
 def _run(*args: str) -> tuple[int, str]:
     """Run git and return (exit code, stdout).
 
     Output is decoded by hand instead of using text=True, because text mode
     would turn CRLF into LF and silently alter diffs of Windows files.
     """
-    try:
-        result = subprocess.run(["git", *args], capture_output=True, check=False)
-    except FileNotFoundError:
-        raise GdiffError("git is not installed.") from None
-    return result.returncode, result.stdout.decode(_OUTPUT_ENCODING, "replace")
+    code, stdout = _run_bytes(*args)
+    return code, stdout.decode(_OUTPUT_ENCODING, "replace")
 
 
 def _run_checked(*args: str) -> str:

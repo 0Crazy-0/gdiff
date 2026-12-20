@@ -1,4 +1,4 @@
-"""gdiff rule <path|init|reset>: look at and manage the rule file."""
+"""gdiff rule <path|init|reset>: look at and manage the global rule file."""
 
 import argparse
 import sys
@@ -7,7 +7,7 @@ from collections.abc import Callable
 from gdiff import rules, ui
 from gdiff.errors import GdiffError
 
-SUMMARY = "Show which rule file is used and manage it"
+SUMMARY = "Show which global rule file is used and manage it"
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -16,23 +16,25 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 
 def build_help() -> str:
     config = rules.config_dir()
+    projects = rules.projects_dir()
     return "\n".join(
         [
             ui.bold("DESCRIPTION"),
-            "  Show which rule file is used and manage it.",
+            "  Show which global rule file is used and manage it.",
             "",
             ui.bold("USAGE"),
             "  gdiff rule <path|init|reset>",
             "",
             ui.bold("RULE ACTIONS"),
-            "  path     Show which rule file is being used",
+            "  path     Show the active global rule file (use 'gdiff project path' for a project rule)",
             f"  init     Create an editable copy of the default rule in {config}",
             "  reset    Overwrite your rule with the default one",
             "",
             ui.bold("LOOKUP ORDER"),
             "  1. gdiff -r <file>    (highest)",
-            f"  2. {config / 'rule.txt'}",
-            "  3. built-in default rule",
+            f"  2. {projects / '<project>' / rules.RULE_FILENAME}",
+            f"  3. {config / 'rule.txt'}",
+            "  4. built-in default rule",
             "",
             ui.bold("GLOBAL FLAGS"),
             "  -h, --help    Show help information",

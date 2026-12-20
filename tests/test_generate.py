@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -157,6 +158,127 @@ def test_copy_with_default_rule(env: _Env, capsys: pytest.CaptureFixture[str]) -
     assert capsys.readouterr().out == "✓ Diff with default rule copied to clipboard\n"
 
 
+def test_copy_with_project_rule(
+    env: _Env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project_rule = rules.project_rule_path("my-project")
+    project_rule.parent.mkdir(parents=True)
+    project_rule.write_text("Project rule\n", encoding="utf-8", newline="")
+    monkeypatch.setattr(git, "project_name", lambda: "my-project")
+
+    code = generate.run(_args())
+
+    assert code == 0
+    assert env.copied == [f"{STAGED_DIFF}\n\nProject rule\n"]
+    assert capsys.readouterr().out == "✓ Diff with rule 'my-project' copied to clipboard\n"
+
+
+def test_copy_with_hashed_project_rule_hides_hash_when_unique(
+    env: _Env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project_rule = rules.project_rule_path("gdiff-96bfbde7")
+    project_rule.parent.mkdir(parents=True)
+    project_rule.write_text("Project rule\n", encoding="utf-8", newline="")
+    monkeypatch.setattr(git, "project_name", lambda: "gdiff-96bfbde7")
+
+    code = generate.run(_args())
+
+    assert code == 0
+    assert env.copied == [f"{STAGED_DIFF}\n\nProject rule\n"]
+    assert capsys.readouterr().out == "✓ Diff with rule 'gdiff' copied to clipboard\n"
+
+
+def test_copy_with_hashed_project_rule_shows_hash_when_ambiguous(
+    env: _Env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for project_id in ("gdiff-96bfbde7", "gdiff-12345678"):
+        project_rule = rules.project_rule_path(project_id)
+        project_rule.parent.mkdir(parents=True)
+        project_rule.write_text("Project rule\n", encoding="utf-8", newline="")
+    monkeypatch.setattr(git, "project_name", lambda: "gdiff-96bfbde7")
+
+    code = generate.run(_args())
+
+    assert code == 0
+    assert env.copied == [f"{STAGED_DIFF}\n\nProject rule\n"]
+    assert capsys.readouterr().out == "✓ Diff with rule 'gdiff-96bfbde7' copied to clipboard\n"
+
+
+def test_copy_with_project_rule_falls_back_to_full_id_when_another_project_is_unreadable(
+    env: _Env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project_rule = rules.project_rule_path("gdiff-96bfbde7")
+    project_rule.parent.mkdir(parents=True)
+    project_rule.write_text("Project rule\n", encoding="utf-8", newline="")
+    blocked_rule = rules.project_rule_path("other-12345678")
+    blocked_rule.parent.mkdir(parents=True)
+    real_stat = os.stat
+
+    def fail_other_probe(
+        path: os.PathLike[str] | str, *args: object, **kwargs: object
+    ) -> os.stat_result:
+        if Path(path) == blocked_rule:
+            raise PermissionError("permission denied")
+        return real_stat(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "stat", fail_other_probe)
+    monkeypatch.setattr(git, "project_name", lambda: "gdiff-96bfbde7")
+
+    code = generate.run(_args())
+
+    assert code == 0
+    assert env.copied == [f"{STAGED_DIFF}\n\nProject rule\n"]
+    assert capsys.readouterr().out == "✓ Diff with rule 'gdiff-96bfbde7' copied to clipboard\n"
+
+
+def test_copy_with_user_rule(
+    env: _Env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    user_rule = rules.user_rule_path()
+    user_rule.parent.mkdir(parents=True)
+    user_rule.write_text("User rule\n", encoding="utf-8", newline="")
+    monkeypatch.setattr(git, "project_name", lambda: "my-project")
+
+    code = generate.run(_args())
+
+    assert code == 0
+    assert env.copied == [f"{STAGED_DIFF}\n\nUser rule\n"]
+    assert capsys.readouterr().out == "✓ Diff with rule copied to clipboard\n"
+
+
+def test_empty_project_rule_hints_project_reset(env: _Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    project_rule = rules.project_rule_path("my-project")
+    project_rule.parent.mkdir(parents=True)
+    project_rule.write_bytes(b"")
+    monkeypatch.setattr(git, "project_name", lambda: "my-project")
+
+    args = _args()
+
+    with pytest.raises(GdiffError) as excinfo:
+        generate.run(args)
+
+    assert (
+        excinfo.value.hint
+        == "Please edit the file or run 'gdiff project reset' to restore the default rule."
+    )
+
+
+def test_empty_user_rule_hints_rule_reset(env: _Env) -> None:
+    user_rule = rules.user_rule_path()
+    user_rule.parent.mkdir(parents=True)
+    user_rule.write_bytes(b"")
+
+    args = _args()
+
+    with pytest.raises(GdiffError) as excinfo:
+        generate.run(args)
+
+    assert (
+        excinfo.value.hint
+        == "Please edit the file or run 'gdiff rule reset' to restore the default rule."
+    )
+
+
 def test_copy_with_custom_rule(
     env: _Env, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
@@ -235,6 +357,45 @@ def test_success_message_for_a_custom_rule() -> None:
     assert message == "Diff with rule copied to clipboard"
 
 
+def test_success_message_for_a_project_rule_uses_short_label(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(rules, "project_label", lambda project_id: "my-repo")
+
+    message = generate._success_message(
+        diff_only=False, using_default=False, project_used="my-repo-1234abcd"
+    )
+
+    assert message == "Diff with rule 'my-repo' copied to clipboard"
+
+
+def test_success_message_escapes_control_characters_in_project_label(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(rules, "project_label", lambda project_id: "repo\x1b[31m\rname")
+
+    message = generate._success_message(
+        diff_only=False, using_default=False, project_used="repo-1234abcd"
+    )
+
+    assert message == "Diff with rule 'repo\\x1b[31m\\rname' copied to clipboard"
+
+
+def test_success_message_for_a_project_rule_falls_back_to_full_id_on_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(project_id: str) -> str:
+        raise GdiffError("Cannot read projects directory")
+
+    monkeypatch.setattr(rules, "project_label", fail)
+
+    message = generate._success_message(
+        diff_only=False, using_default=False, project_used="my-repo-1234abcd"
+    )
+
+    assert message == "Diff with rule 'my-repo-1234abcd' copied to clipboard"
+
+
 class _Env:
     """What the fake git and clipboard saw and what they should answer."""
 
@@ -278,6 +439,7 @@ def env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Env:
     # No user rule on disk, so the built-in one is the default
     monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setattr(git, "ensure_repo", lambda: None)
+    monkeypatch.setattr(git, "project_name", lambda: None)
     monkeypatch.setattr(git, "has_staged", lambda: fake.has_staged)
     monkeypatch.setattr(git, "staged_diff", lambda: STAGED_DIFF)
     monkeypatch.setattr(git, "resolve_commit", resolve_commit)

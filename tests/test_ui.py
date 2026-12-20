@@ -246,6 +246,30 @@ def test_confirm_treats_anything_else_as_no(monkeypatch: pytest.MonkeyPatch, ans
     assert ui.confirm("Overwrite?") is False
 
 
+# safe_text
+
+
+def test_safe_text_preserves_printable_text() -> None:
+    assert ui.safe_text("my-project café 123") == "my-project café 123"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("bad\x1b[31mname", "bad\\x1b[31mname"),
+        ("line1\r\nline2", "line1\\r\\nline2"),
+        ("tab\there", "tab\\there"),
+        ("bell\x07", "bell\\x07"),
+    ],
+)
+def test_safe_text_escapes_control_characters(raw: str, expected: str) -> None:
+    assert ui.safe_text(raw) == expected
+
+
+def test_safe_text_accepts_non_string_values() -> None:
+    assert ui.safe_text(42) == "42"
+
+
 # _paint
 
 
