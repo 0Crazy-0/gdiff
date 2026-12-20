@@ -21,15 +21,12 @@ def _write_remove_meta_fd(stage_fd: int, name: str, dev: int, ino: int) -> None:
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_BINARY", 0)
     data = _encode_remove_meta(name, dev, ino)
     fd = os.open(_REMOVE_META_NAME, flags, 0o600, dir_fd=stage_fd)
-    closed = False
     try:
         _fs._write_all(fd, data)
         os.fsync(fd)
         os.close(fd)
-        closed = True
     except BaseException:
-        if not closed:
-            _fs._close_fd(fd)
+        _fs._close_fd(fd)
         _fs._unlink_quietly(_REMOVE_META_NAME, dir_fd=stage_fd)
         raise
 
@@ -45,15 +42,12 @@ def _write_remove_meta_path(stage_dir: Path, name: str, dev: int, ino: int) -> N
     meta_path = stage_dir / _REMOVE_META_NAME
     data = _encode_remove_meta(name, dev, ino)
     fd = os.open(meta_path, flags, 0o600)
-    closed = False
     try:
         _fs._write_all(fd, data)
         os.fsync(fd)
         os.close(fd)
-        closed = True
     except BaseException:
-        if not closed:
-            _fs._close_fd(fd)
+        _fs._close_fd(fd)
         _fs._unlink_quietly(meta_path)
         raise
 
@@ -227,7 +221,6 @@ def _remove_project_by_fd(root: Path, name: str, expected: _project_rules.Projec
     stage_fd: int | None = None
     entry_name = _REMOVE_TARGET_NAME
     renamed = False
-    completed = False
     try:
         stage_name, stage_fd = _fs._create_staging_dir_fd(expected._parent_fd)
         _write_remove_meta_fd(stage_fd, name, expected.dev, expected.ino)
@@ -240,7 +233,6 @@ def _remove_project_by_fd(root: Path, name: str, expected: _project_rules.Projec
         _fs._remove_dir_contents(expected._dir_fd, defer_name=_project_rules.RULE_FILENAME)
         os.rmdir(entry_name, dir_fd=stage_fd)
         _fs._unlink_quietly(_REMOVE_META_NAME, dir_fd=stage_fd)
-        completed = True
     except FileNotFoundError:
         if stage_fd is not None and renamed:
             _fs._unlink_quietly(_REMOVE_META_NAME, dir_fd=stage_fd)
@@ -256,10 +248,9 @@ def _remove_project_by_fd(root: Path, name: str, expected: _project_rules.Projec
             name, expected.path, stage_dir, exc, restored=restored
         ) from None
     except BaseException:
-        if not completed:
-            _cleanup_failed_stage_fd(
-                stage_fd, entry_name, expected._parent_fd, name, renamed=renamed
-            )
+        _cleanup_failed_stage_fd(
+            stage_fd, entry_name, expected._parent_fd, name, renamed=renamed
+        )
         raise
     finally:
         _fs._close_fd(stage_fd)
