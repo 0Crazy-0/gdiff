@@ -13,6 +13,7 @@ from gdiff.errors import GdiffError
 
 STAGED_DIFF = "staged diff\n"
 COMMIT_DIFF = "commit diff\n"
+COMMIT_MESSAGE = "feat: thing\n"
 COMMIT_HASH = "a" * 40
 
 
@@ -26,6 +27,8 @@ def test_flags_have_their_defaults() -> None:
     assert args.print_only is False
     assert args.rule is None
     assert args.diff_only is False
+    assert args.with_message is False
+    assert args.with_info is False
 
 
 @pytest.mark.parametrize("flag", ["-c", "--commit"])
@@ -59,9 +62,35 @@ def test_rule_takes_one_value(flag: str) -> None:
     assert _parse(flag, "my-rule.txt").rule == Path("my-rule.txt")
 
 
-def test_rule_and_diff_only_are_mutually_exclusive() -> None:
+@pytest.mark.parametrize("flag", ["-w", "--with-message"])
+def test_with_message_is_a_switch(flag: str) -> None:
+    args = _parse(flag)
+
+    assert args.with_message is True
+    assert args.diff_only is False
+
+
+@pytest.mark.parametrize("flag", ["-i", "--info"])
+def test_info_is_a_switch(flag: str) -> None:
+    args = _parse(flag)
+
+    assert args.with_info is True
+    assert args.with_message is False
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("-r", "-d"),
+        ("-r", "-w"),
+        ("-d", "-w"),
+    ],
+)
+def test_rule_diff_only_and_with_message_are_mutually_exclusive(
+    first: str, second: str
+) -> None:
     with pytest.raises(SystemExit):
-        _parse("-r", "my-rule.txt", "-d")
+        _parse(first, "my-rule.txt", second) if first == "-r" else _parse(first, second)
 
 
 # passed_flags
@@ -84,7 +113,10 @@ def test_passed_flags_is_empty_when_nothing_was_typed() -> None:
         (["-r", "my-rule.txt"], ["-r"]),
         (["-p"], ["-p"]),
         (["-d"], ["-d"]),
+        (["-w"], ["-w"]),
+        (["-i"], ["-i"]),
         (["-p", "-c", "2"], ["-c", "-p"]),
+        (["-c", "2", "-w", "-i"], ["-c", "-w", "-i"]),
     ],
 )
 def test_passed_flags_lists_only_what_was_typed(argv: list[str], expected: list[str]) -> None:
@@ -328,6 +360,78 @@ def test_commit_diff_is_used_when_a_commit_is_given(
     assert env.copied == []
 
 
+# run: with commit message
+
+
+def test_with_message_requires_a_commit(env: _Env) -> None:
+    with pytest.raises(GdiffError) as excinfo:
+        generate.run(_args(with_message=True))
+
+    assert str(excinfo.value) == "'-w' requires '-c'."
+    assert excinfo.value.hint == "Usage: gdiff -c [REF] -w [-i]"
+    assert env.copied == []
+
+
+def test_info_requires_with_message(env: _Env) -> None:
+    with pytest.raises(GdiffError) as excinfo:
+        generate.run(_args(commit="1", with_info=True))
+
+    assert str(excinfo.value) == "'-i' requires '-w'."
+    assert excinfo.value.hint == "Usage: gdiff -c [REF] -w -i"
+    assert env.copied == []
+
+
+def test_info_without_commit_or_with_message_reports_with_message_first(env: _Env) -> None:
+    with pytest.raises(GdiffError) as excinfo:
+        generate.run(_args(with_info=True))
+
+    assert str(excinfo.value) == "'-i' requires '-w'."
+
+
+def test_with_message_copies_message_before_diff(
+    env: _Env, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = generate.run(_args(commit="2", with_message=True))
+
+    assert code == 0
+    assert env.resolved == ["2"]
+    assert env.commit_diffs == [COMMIT_HASH]
+    assert env.messages == [(COMMIT_HASH, False)]
+    assert env.copied == [f"{COMMIT_MESSAGE}\n{COMMIT_DIFF}"]
+    assert capsys.readouterr().out == "✓ Diff with commit message copied to clipboard\n"
+
+
+def test_with_message_prints_message_before_diff(
+    env: _Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stdout = _FakeStdout()
+    monkeypatch.setattr(sys, "stdout", stdout)
+
+    code = generate.run(_args(commit="2", with_message=True, print_only=True))
+
+    assert code == 0
+    assert stdout.written == f"{COMMIT_MESSAGE}\n{COMMIT_DIFF}"
+    assert env.copied == []
+
+
+def test_info_is_forwarded_when_copying_with_message(env: _Env) -> None:
+    generate.run(_args(commit="2", with_message=True, with_info=True))
+
+    assert env.messages == [(COMMIT_HASH, True)]
+
+
+def test_with_message_skips_the_rule_even_if_a_custom_rule_is_invalid(
+    env: _Env, tmp_path: Path
+) -> None:
+    empty_rule = tmp_path / "empty.txt"
+    empty_rule.write_bytes(b"")
+
+    code = generate.run(_args(commit="2", with_message=True, rule=empty_rule))
+
+    assert code == 0
+    assert env.copied == [f"{COMMIT_MESSAGE}\n{COMMIT_DIFF}"]
+
+
 # _success_message
 
 
@@ -343,6 +447,26 @@ def test_success_message_diff_only_wins_over_default_rule() -> None:
     message = generate._success_message(diff_only=True, using_default=True)
 
     assert message == "Diff copied to clipboard"
+
+
+def test_success_message_with_commit_message() -> None:
+    message = generate._success_message(diff_only=False, using_default=False, with_message=True)
+
+    assert message == "Diff with commit message copied to clipboard"
+
+
+def test_success_message_diff_only_wins_over_with_message() -> None:
+    message = generate._success_message(diff_only=True, using_default=False, with_message=True)
+
+    assert message == "Diff copied to clipboard"
+
+
+def test_success_message_with_message_wins_over_project_rule() -> None:
+    message = generate._success_message(
+        diff_only=False, using_default=False, project_used="my-repo-1234abcd", with_message=True
+    )
+
+    assert message == "Diff with commit message copied to clipboard"
 
 
 def test_success_message_mentions_the_default_rule() -> None:
@@ -404,6 +528,7 @@ class _Env:
         self.copied: list[str] = []
         self.resolved: list[str] = []
         self.commit_diffs: list[str] = []
+        self.messages: list[tuple[str, bool]] = []
 
 
 class _PlainStdout:
@@ -436,6 +561,10 @@ def env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Env:
         fake.commit_diffs.append(commit_hash)
         return COMMIT_DIFF
 
+    def commit_message(commit_hash: str, with_info: bool = False) -> str:
+        fake.messages.append((commit_hash, with_info))
+        return COMMIT_MESSAGE
+
     # No user rule on disk, so the built-in one is the default
     monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setattr(git, "ensure_repo", lambda: None)
@@ -444,6 +573,7 @@ def env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Env:
     monkeypatch.setattr(git, "staged_diff", lambda: STAGED_DIFF)
     monkeypatch.setattr(git, "resolve_commit", resolve_commit)
     monkeypatch.setattr(git, "commit_diff", commit_diff)
+    monkeypatch.setattr(git, "commit_message", commit_message)
     monkeypatch.setattr(clipboard, "copy", fake.copied.append)
     return fake
 
@@ -464,6 +594,8 @@ def _args(**overrides: object) -> argparse.Namespace:
         "rule": None,
         "print_only": False,
         "diff_only": False,
+        "with_message": False,
+        "with_info": False,
     }
     values.update(overrides)
     return argparse.Namespace(**values)
