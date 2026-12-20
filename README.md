@@ -19,15 +19,16 @@ Have you ever spent 10 minutes staring at a terminal, trying to figure out what 
 
 ## What Can It Do?
 
-`gdiff` has three modes. Pick the one that matches what you are looking at:
+`gdiff` has four modes. Pick the one that matches what you are looking at:
 
 | Command | Reads | Output | Rule appended |
 | :--- | :--- | :--- | :---: |
 | `gdiff` | your staged changes | clipboard | yes |
 | `gdiff -c [REF]` | the diff of a past commit | clipboard | yes |
+| `gdiff -c [REF] -w` | the message and the diff of a past commit | clipboard | no |
 | `gdiff message [REF]` | the message of a past commit | terminal | no |
 
-Two modifiers tweak the diff output: `-p` prints instead of copying, and `-d` copies only the diff, without the rule. You can also manage your global rule with `gdiff rule <path|init|reset>` and per-project rules with `gdiff project <create|list|path|reset|remove>`.
+Two modifiers tweak the diff output: `-p` prints instead of copying, and `-d` copies only the diff, without the rule. With `-c`, `-w` swaps the rule for the commit message of that commit, and `-i` adds its hash, author and date. You can also manage your global rule with `gdiff rule <path|init|reset>` and per-project rules with `gdiff project <create|list|path|reset|remove>`.
 
 ---
 
@@ -207,6 +208,25 @@ gdiff -c 2 -d -p
 
 > **Note on merge commits:** Numeric positions count in `git log` order, so every reachable commit counts, including merge commits and the commits of merged branches. Regardless of position, for merge commits `gdiff` generates the diff against the first parent (the target branch that received the merge), so the diff shows all the changes introduced by the merge as a whole. The same position semantics apply to `gdiff message`.
 
+### How to Copy a Commit Together with Its Message
+If you want an LLM to look at a commit you already made (the changes and the message you wrote for them), add `-w` or `--with-message` to `-c`. The message goes first and the diff right after it, in the same order as `git show`. The rule is not included, so what you ask the AI is up to you:
+
+```bash
+# Copy the message and the diff of the latest commit (HEAD)
+gdiff -c -w
+
+# Copy the message and the diff of the second most recent commit
+gdiff -c 2 -w
+
+# Add a header with hash, author and date above the message
+gdiff -c a1b2c3d -w -i
+
+# Print it to stdout instead of copying it
+gdiff -c -w -p
+```
+
+> **Note:** `-w` requires `-c`, and in this mode `-i` requires `-w`. `-w` cannot be combined with `-r` or `-d`. Write the flags separately (`-c -w` or `-w -c`, not `-cw`), because `-c` would read the `w` as its value.
+
 ### How to View an Existing Commit Message
 If you only need to recall the exact message of a past commit (to reuse it, review it, or fix a typo) instead of its diff, use the `message` subcommand. It accepts the same kind of reference as `--commit` (a position, commit hash, or ref) and prints the message to the terminal exactly as it was written:
 
@@ -235,7 +255,7 @@ Date:   Sat Nov 7 20:35:55 2026 -0500
 feat(core): add authentication gateway
 ```
 
-> **Note:** `gdiff message` prints to the terminal and never touches the clipboard or your rule file, so it skips rule resolution entirely. It cannot be combined with `-c`, `-r`, `-p`, or `-d`.
+> **Note:** `gdiff message` prints to the terminal and never touches the clipboard or your rule file, so it skips rule resolution entirely. It cannot be combined with `-c`, `-r`, `-p`, `-d`, or `-w`.
 
 ---
 
@@ -252,9 +272,11 @@ gdiff <command> [args]
 | Flag | Long Option | Description |
 | :--- | :--- | :--- |
 | `-c [REF]` | `--commit [REF]` | Diff of a commit: position, hash or ref (default: `1` = latest commit `HEAD`). Positions count from the latest commit in `git log` order, including merge commits and the commits of merged branches. |
-| `-r <file>` | `--rule <file>` | Path to a custom rule file (`.txt`) to append instead of the default. Cannot be combined with `-d`. |
+| `-r <file>` | `--rule <file>` | Path to a custom rule file (`.txt`) to append instead of the default. Cannot be combined with `-d` or `-w`. |
 | `-p` | `--print` | Print the output directly to `stdout` instead of copying to the clipboard. |
-| `-d` | `--diff-only` | Copy only the diff, without appending the rule. Cannot be combined with `-r`. |
+| `-d` | `--diff-only` | Copy only the diff, without appending the rule. Cannot be combined with `-r` or `-w`. |
+| `-w` | `--with-message` | With `-c`, copy the commit message followed by the diff, without appending the rule. Requires `-c`. Cannot be combined with `-r` or `-d`. |
+| `-i` | `--info` | With `-w`, prepend a header with the commit hash, short hash, author and date to the message. Requires `-w` in this mode (the `message` subcommand also accepts `-i`). |
 | `-v` | `--version` | Display the installed version. |
 | `-h` | `--help` | Show help information. |
 

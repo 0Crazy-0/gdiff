@@ -7,7 +7,14 @@ from pathlib import Path
 from gdiff import clipboard, git, rules, ui
 from gdiff.errors import GdiffError
 
-FLAGS = {"commit": "-c", "rule": "-r", "print_only": "-p", "diff_only": "-d"}
+FLAGS = {
+    "commit": "-c",
+    "rule": "-r",
+    "print_only": "-p",
+    "diff_only": "-d",
+    "with_message": "-w",
+    "with_info": "-i",
+}
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -45,6 +52,23 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         default=False,  # pragma: no mutate
     )
+    group.add_argument(
+        "-w",
+        "--with-message",
+        dest="with_message",  # pragma: no mutate
+        action="store_true",
+        default=False,  # pragma: no mutate
+    )
+
+    # Not `info`: the `message` subcommand already uses that name, and its default would
+    # overwrite this one in the shared namespace
+    parser.add_argument(
+        "-i",
+        "--info",
+        dest="with_info",  # pragma: no mutate
+        action="store_true",
+        default=False,  # pragma: no mutate
+    )
 
 
 def passed_flags(args: argparse.Namespace, parser: argparse.ArgumentParser) -> list[str]:
@@ -53,23 +77,33 @@ def passed_flags(args: argparse.Namespace, parser: argparse.ArgumentParser) -> l
 
 
 def run(args: argparse.Namespace) -> int:
+    _check_flag_dependencies(args)
+
     # Same order as the bash version: rule problems are reported before git ones
     rule_text = ""
     using_default = False  # pragma: no mutate
     project_used: str | None = None  # pragma: no mutate
 
-    if not args.diff_only:
+    if not (args.diff_only or args.with_message):
         rule_text, using_default, project_used = _load_rule(args.rule)
 
     git.ensure_repo()
+    commit_message: str | None = None
     if args.commit is None:
         if not git.has_staged():
             raise GdiffError("Use 'git add' to stage your changes first.", label="Nothing staged.")
         diff = git.staged_diff()
     else:
-        diff = git.commit_diff(git.resolve_commit(args.commit))
+        commit_hash = git.resolve_commit(args.commit)
+        diff = git.commit_diff(commit_hash)
+        if args.with_message:
+            commit_message = git.commit_message(commit_hash, args.with_info)
 
-    payload = f"{diff}\n\n{rule_text}"
+    if commit_message is None:
+        payload = f"{diff}\n\n{rule_text}"
+    else:
+        # Message first, then the diff, in the same order as `git show`
+        payload = f"{commit_message}\n{diff}"
 
     if args.print_only:
         # Keep the diff's existing CRLF/LF endings instead of translating them on Windows
@@ -80,8 +114,15 @@ def run(args: argparse.Namespace) -> int:
         return 0
 
     clipboard.copy(payload)
-    ui.success(_success_message(args.diff_only, using_default, project_used))
+    ui.success(_success_message(args.diff_only, using_default, project_used, args.with_message))
     return 0
+
+
+def _check_flag_dependencies(args: argparse.Namespace) -> None:
+    if args.with_message and args.commit is None:
+        raise GdiffError("'-w' requires '-c'.", hint="Usage: gdiff -c [REF] -w [-i]")
+    if args.with_info and not args.with_message:
+        raise GdiffError("'-i' requires '-w'.", hint="Usage: gdiff -c [REF] -w -i")
 
 
 def _load_rule(custom: Path | None) -> tuple[str, bool, str | None]:
@@ -102,9 +143,16 @@ def _load_rule(custom: Path | None) -> tuple[str, bool, str | None]:
     return rules.read_rule(rule_path), using_default, project_used
 
 
-def _success_message(diff_only: bool, using_default: bool, project_used: str | None = None) -> str:
+def _success_message(
+    diff_only: bool,
+    using_default: bool,
+    project_used: str | None = None,
+    with_message: bool = False,
+) -> str:
     if diff_only:
         return "Diff copied to clipboard"
+    if with_message:
+        return "Diff with commit message copied to clipboard"
     if project_used is not None:
         try:
             label = rules.project_label(project_used)
