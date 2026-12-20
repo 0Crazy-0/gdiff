@@ -431,6 +431,31 @@ def test_write_project_rule_by_path_passes_target_and_content_to_fallback(
     assert calls == [(target, b"data")]
 
 
+def test_ensure_real_dir_path_raises_exact_oserror_for_symlink_and_non_dir(tmp_path: Path) -> None:
+    real_dir = tmp_path / "real"
+    real_dir.mkdir()
+    _project_rules._ensure_real_dir_path(real_dir)
+
+    not_a_dir = tmp_path / "file"
+    not_a_dir.write_bytes(b"x")
+    with pytest.raises(OSError) as excinfo:
+        _project_rules._ensure_real_dir_path(not_a_dir)
+    assert excinfo.value.errno == errno.ENOTDIR
+    assert excinfo.value.strerror == os.strerror(errno.ENOTDIR)
+    assert excinfo.value.filename == str(not_a_dir)
+
+    linked = tmp_path / "linked"
+    try:
+        linked.symlink_to(real_dir)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"symlinks unavailable in {tmp_path}: {exc}")
+    with pytest.raises(OSError) as excinfo:
+        _project_rules._ensure_real_dir_path(linked)
+    assert excinfo.value.errno == errno.ELOOP
+    assert excinfo.value.strerror == os.strerror(errno.ELOOP)
+    assert excinfo.value.filename == str(linked)
+
+
 def test_write_project_rule_by_path_does_not_fall_back_on_unrelated_link_error(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
