@@ -171,7 +171,7 @@ def write_user_rule(*, overwrite: bool = True) -> Path:
 
 def write_project_rule(name: str, *, overwrite: bool = True) -> Path:
     """Copy the built-in rule to the project's config directory."""
-    if not name or "/" in name or "\\" in name or name in (".", ".."):
+    if not _is_valid_project_name(name):
         raise GdiffError(f"Invalid project name: '{name}'.")
     return _copy_default_rule(project_rule_path(name), overwrite=overwrite)
 
@@ -192,7 +192,10 @@ def remove_project(name: str) -> Path:
 
 
 def _is_valid_project_name(name: str) -> bool:
-    return bool(name) and "/" not in name and "\\" not in name and name not in (".", "..")
+    if not name or name in (".", ".."):
+        return False
+    seps = (os.sep, os.altsep) if os.altsep else (os.sep,)
+    return not any(sep in name for sep in seps)
 
 
 def _exact_project_entry(name: str) -> Path | None:

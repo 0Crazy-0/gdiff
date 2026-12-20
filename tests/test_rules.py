@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -117,7 +118,7 @@ def test_existing_project_dir_returns_none_when_projects_dir_is_absent(
     assert rules.existing_project_dir("app") is None
 
 
-@pytest.mark.parametrize("name", ["", "a/b", "a\\b", ".", ".."])
+@pytest.mark.parametrize("name", ["", "a/b", ".", ".."])
 def test_existing_project_dir_rejects_invalid_names_without_scanning(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str
 ) -> None:
@@ -130,6 +131,34 @@ def test_existing_project_dir_rejects_invalid_names_without_scanning(
     monkeypatch.setattr(Path, "iterdir", fail_scan)
 
     assert rules.existing_project_dir(name) is None
+
+
+def test_existing_project_dir_rejects_windows_separators(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(rules.os, "sep", "\\")
+    monkeypatch.setattr(rules.os, "altsep", "/")
+    (tmp_path / rules.PROJECTS_DIRNAME).mkdir()
+
+    def fail_scan(self: Path) -> object:
+        raise AssertionError("should not scan projects directory")
+
+    monkeypatch.setattr(Path, "iterdir", fail_scan)
+
+    assert rules.existing_project_dir("a\\b") is None
+    assert rules.existing_project_dir("a/b") is None
+
+
+@pytest.mark.skipif(os.sep != "/", reason="POSIX allows backslash in filenames")
+def test_existing_project_dir_accepts_backslash_on_posix(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    target = tmp_path / rules.PROJECTS_DIRNAME / "a\\b-11111111"
+    target.mkdir(parents=True)
+
+    assert rules.existing_project_dir("a\\b-11111111") == target
 
 
 def test_existing_project_dir_wraps_iterdir_oserror(
@@ -713,12 +742,37 @@ def test_write_project_rule_does_not_replace_when_not_overwriting(
     assert target.read_text() == "my own rule"
 
 
-@pytest.mark.parametrize("name", ["", "a/b", "a\\b", ".", ".."])
+@pytest.mark.parametrize("name", ["", "a/b", ".", ".."])
 def test_write_project_rule_rejects_invalid_names(name: str) -> None:
     with pytest.raises(GdiffError) as excinfo:
         rules.write_project_rule(name)
 
     assert str(excinfo.value) == f"Invalid project name: '{name}'."
+
+
+@pytest.mark.parametrize("name", ["a\\b", "a/b"])
+def test_write_project_rule_rejects_windows_separators(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    monkeypatch.setattr(rules.os, "sep", "\\")
+    monkeypatch.setattr(rules.os, "altsep", "/")
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules.write_project_rule(name)
+
+    assert str(excinfo.value) == f"Invalid project name: '{name}'."
+
+
+@pytest.mark.skipif(os.sep != "/", reason="POSIX allows backslash in filenames")
+def test_write_project_rule_accepts_backslash_on_posix(
+    paths: _Paths, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+
+    target = rules.write_project_rule("a\\b-11111111")
+
+    assert target == tmp_path / rules.PROJECTS_DIRNAME / "a\\b-11111111" / rules.RULE_FILENAME
+    assert target.read_text() == RULE_TEXT
 
 
 # remove_project
