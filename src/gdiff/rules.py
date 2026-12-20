@@ -9,6 +9,7 @@ from importlib import resources
 from pathlib import Path
 
 from gdiff.errors import GdiffError
+from gdiff.ui import safe_text
 
 ALLOWED_SUFFIXES = (".txt",)
 RULE_FILENAME = "rule.txt"
@@ -62,7 +63,9 @@ def existing_project_rule(name: str) -> Path | None:
     try:
         return candidate if _is_file(candidate) else None
     except OSError as exc:
-        raise GdiffError(f"Cannot read rule file {candidate}: {exc}") from None
+        raise GdiffError(
+            f"Cannot read rule file {safe_text(candidate)}: {safe_text(exc)}"
+        ) from None
 
 
 def project_display_name(project_id: str) -> str:
@@ -107,7 +110,9 @@ def list_projects() -> list[str]:
             if _is_dir(entry) and _is_file(entry / RULE_FILENAME)
         )
     except OSError as exc:
-        raise GdiffError(f"Cannot read projects directory {root}: {exc}") from None
+        raise GdiffError(
+            f"Cannot read projects directory {safe_text(root)}: {safe_text(exc)}"
+        ) from None
 
 
 def default_rule_path() -> Path:
@@ -119,10 +124,10 @@ def resolve_rule(custom: Path | None = None, *, project: str | None = None) -> P
     """--rule file > project rule > user rule in the config dir > rule shipped with gdiff."""
     if custom is not None:
         if custom.suffix.lower() not in ALLOWED_SUFFIXES:
-            raise GdiffError(f"Rule file must have a .txt extension: {custom}")
+            raise GdiffError(f"Rule file must have a .txt extension: {safe_text(custom)}")
 
         if not custom.is_file():
-            raise GdiffError(f"Rule file not found: {custom}")
+            raise GdiffError(f"Rule file not found: {safe_text(custom)}")
 
         return custom
 
@@ -139,7 +144,7 @@ def resolve_rule(custom: Path | None = None, *, project: str | None = None) -> P
     if packaged.is_file():
         return packaged
     raise GdiffError(
-        f"Built-in rule file is missing: {packaged}",
+        f"Built-in rule file is missing: {safe_text(packaged)}",
         hint="The installation looks broken. Try reinstalling gdiff.",
     )
 
@@ -148,11 +153,11 @@ def check_rule(path: Path, *, is_project: bool = False) -> None:
     try:
         size = path.stat().st_size
     except OSError as exc:
-        raise GdiffError(f"Cannot read rule file {path}: {exc}") from None
+        raise GdiffError(f"Cannot read rule file {safe_text(path)}: {safe_text(exc)}") from None
     if size == 0:
         reset_cmd = "gdiff project reset" if is_project else "gdiff rule reset"
         raise GdiffError(
-            f"Rule file is empty: {path}",
+            f"Rule file is empty: {safe_text(path)}",
             hint=f"Please edit the file or run '{reset_cmd}' to restore the default rule.",
         )
 
@@ -162,7 +167,7 @@ def read_rule(path: Path) -> str:
     try:
         return path.read_bytes().decode("utf-8")
     except (OSError, UnicodeDecodeError) as exc:
-        raise GdiffError(f"Cannot read rule file {path}: {exc}") from None
+        raise GdiffError(f"Cannot read rule file {safe_text(path)}: {safe_text(exc)}") from None
 
 
 def write_user_rule(*, overwrite: bool = True) -> Path:
@@ -173,7 +178,7 @@ def write_user_rule(*, overwrite: bool = True) -> Path:
 def write_project_rule(name: str, *, overwrite: bool = True) -> Path:
     """Copy the built-in rule to the project's config directory."""
     if not _is_valid_project_name(name):
-        raise GdiffError(f"Invalid project name: '{name}'.")
+        raise GdiffError(f"Invalid project name: '{safe_text(name)}'.")
     target = project_rule_path(name)
     _check_project_dir_case(target.parent, name)
     return _copy_default_rule(target, overwrite=overwrite)
@@ -184,13 +189,15 @@ def remove_project(name: str) -> Path:
     target = existing_project_dir(name)
     if target is None:
         raise GdiffError(
-            f"Project '{name}' not found.",
+            f"Project '{safe_text(name)}' not found.",
             hint="Run 'gdiff project list' to see existing projects.",
         )
     try:
         shutil.rmtree(target)
     except OSError as exc:
-        raise GdiffError(f"Cannot remove project directory {target}: {exc}") from None
+        raise GdiffError(
+            f"Cannot remove project directory {safe_text(target)}: {safe_text(exc)}"
+        ) from None
     return target
 
 
@@ -222,20 +229,24 @@ def _check_project_dir_case(project_dir: Path, name: str) -> None:
     except (FileNotFoundError, NotADirectoryError):
         return
     except OSError as exc:
-        raise GdiffError(f"Cannot write {project_dir / RULE_FILENAME}: {exc}") from None
+        raise GdiffError(
+            f"Cannot write {safe_text(project_dir / RULE_FILENAME)}: {safe_text(exc)}"
+        ) from None
     if not stat.S_ISDIR(target_stat.st_mode):
         return
     if _exact_project_entry(name) is not None:
         return
     alias = _case_alias_entry(project_dir.parent, target_stat)
+    safe_name = safe_text(name)
+    safe_dir = safe_text(project_dir)
     if alias is not None:
         raise GdiffError(
-            f"Cannot create project rule for '{name}': directory {project_dir} "
-            f"conflicts with existing directory '{alias.name}'."
+            f"Cannot create project rule for '{safe_name}': directory {safe_dir} "
+            f"conflicts with existing directory '{safe_text(alias.name)}'."
         )
     raise GdiffError(
-        f"Cannot create project rule for '{name}': directory {project_dir} "
-        f"does not match '{name}' exactly."
+        f"Cannot create project rule for '{safe_name}': directory {safe_dir} "
+        f"does not match '{safe_name}' exactly."
     )
 
 
@@ -264,7 +275,9 @@ def _exact_project_entry(name: str) -> Path | None:
             if entry.name == name and _is_dir(entry):
                 return entry
     except OSError as exc:
-        raise GdiffError(f"Cannot read projects directory {root}: {exc}") from None
+        raise GdiffError(
+            f"Cannot read projects directory {safe_text(root)}: {safe_text(exc)}"
+        ) from None
     return None
 
 
@@ -276,19 +289,19 @@ def _copy_default_rule(target: Path, *, overwrite: bool = True) -> Path:
     """
     source = default_rule_path()
     if not source.is_file():
-        raise GdiffError(f"Built-in rule file is missing: {source}")
+        raise GdiffError(f"Built-in rule file is missing: {safe_text(source)}")
 
     # Directory problems are always a GdiffError, never FileExistsError
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        raise GdiffError(f"Cannot write {target}: {exc}") from None
+        raise GdiffError(f"Cannot write {safe_text(target)}: {safe_text(exc)}") from None
 
     if overwrite:
         try:
             shutil.copyfile(source, target)
         except OSError as exc:
-            raise GdiffError(f"Cannot write {target}: {exc}") from None
+            raise GdiffError(f"Cannot write {safe_text(target)}: {safe_text(exc)}") from None
         return target
 
     created = False  # pragma: no mutate
@@ -302,10 +315,10 @@ def _copy_default_rule(target: Path, *, overwrite: bool = True) -> Path:
                 target.unlink(missing_ok=True)
             except OSError as cleanup_exc:
                 raise GdiffError(
-                    f"Cannot write {target}: {exc}. "
-                    f"Also failed to remove the partial file: {cleanup_exc}"
+                    f"Cannot write {safe_text(target)}: {safe_text(exc)}. "
+                    f"Also failed to remove the partial file: {safe_text(cleanup_exc)}"
                 ) from None
         elif isinstance(exc, FileExistsError):
             raise  # "xb" rejected an existing target: the caller decides
-        raise GdiffError(f"Cannot write {target}: {exc}") from None
+        raise GdiffError(f"Cannot write {safe_text(target)}: {safe_text(exc)}") from None
     return target

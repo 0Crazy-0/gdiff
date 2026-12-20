@@ -575,7 +575,51 @@ def test_check_rule_reports_a_file_it_cannot_stat(tmp_path: Path) -> None:
     with pytest.raises(GdiffError) as excinfo:
         rules.check_rule(rule)
 
-    assert str(excinfo.value).startswith(f"Cannot read rule file {rule}: ")
+    message = str(excinfo.value)
+    assert message.startswith(f"Cannot read rule file {rule}: ")
+    assert not message.endswith(": None")
+
+
+def test_check_rule_escapes_control_characters_in_empty_rule_error(tmp_path: Path) -> None:
+    rule = tmp_path / "repo\x1b[31m\r-1234abcd" / rules.RULE_FILENAME
+    rule.parent.mkdir(parents=True)
+    rule.write_bytes(b"")
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules.check_rule(rule, is_project=True)
+
+    expected = f"Rule file is empty: {tmp_path}/repo\\x1b[31m\\r-1234abcd/{rules.RULE_FILENAME}"
+    assert str(excinfo.value) == expected
+    assert "\x1b" not in str(excinfo.value)
+    assert "\r" not in str(excinfo.value)
+
+
+def test_check_rule_escapes_control_characters_in_stat_error(tmp_path: Path) -> None:
+    rule = tmp_path / "repo\x1b[31m\r-1234abcd" / rules.RULE_FILENAME
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules.check_rule(rule, is_project=True)
+
+    message = str(excinfo.value)
+    assert message.startswith(
+        f"Cannot read rule file {tmp_path}/repo\\x1b[31m\\r-1234abcd/{rules.RULE_FILENAME}: "
+    )
+    assert "\x1b" not in message
+    assert "\r" not in message
+
+
+def test_read_rule_escapes_control_characters_in_error(tmp_path: Path) -> None:
+    rule = tmp_path / "repo\x1b[31m\r-1234abcd" / rules.RULE_FILENAME
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules.read_rule(rule)
+
+    message = str(excinfo.value)
+    assert message.startswith(
+        f"Cannot read rule file {tmp_path}/repo\\x1b[31m\\r-1234abcd/{rules.RULE_FILENAME}: "
+    )
+    assert "\x1b" not in message
+    assert "\r" not in message
 
 
 # read_rule
@@ -613,7 +657,9 @@ def test_read_rule_reports_a_file_it_cannot_read(tmp_path: Path) -> None:
     with pytest.raises(GdiffError) as excinfo:
         rules.read_rule(rule)
 
-    assert str(excinfo.value).startswith(f"Cannot read rule file {rule}: ")
+    message = str(excinfo.value)
+    assert message.startswith(f"Cannot read rule file {rule}: ")
+    assert not message.endswith(": None")
 
 
 # write_user_rule
@@ -648,7 +694,9 @@ def test_write_user_rule_wraps_directory_errors(paths: _Paths) -> None:
     with pytest.raises(GdiffError) as excinfo:
         rules.write_user_rule()
 
-    assert str(excinfo.value).startswith(f"Cannot write {paths.target}: ")
+    message = str(excinfo.value)
+    assert message.startswith(f"Cannot write {paths.target}: ")
+    assert not message.endswith(": None")
 
 
 def test_write_user_rule_creates_the_rule_when_not_overwriting(paths: _Paths) -> None:

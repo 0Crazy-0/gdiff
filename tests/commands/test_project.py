@@ -216,6 +216,16 @@ def test_path_fails_when_the_project_rule_is_missing(env: _Env) -> None:
     assert excinfo.value.hint == "Run 'gdiff project create' to create one."
 
 
+def test_path_escapes_control_characters_in_missing_rule_error(env: _Env) -> None:
+    env.current = "repo\x1b[31m\r-1234abcd"
+
+    with pytest.raises(GdiffError) as excinfo:
+        project.run_path()
+
+    assert str(excinfo.value) == "No project rule found for 'repo\\x1b[31m\\r-1234abcd'."
+    assert excinfo.value.hint == "Run 'gdiff project create' to create one."
+
+
 # run_reset
 
 

@@ -101,7 +101,7 @@ def run_path() -> None:
     existing = rules.existing_project_rule(name)
     if existing is None:
         raise GdiffError(
-            f"No project rule found for '{name}'.",
+            f"No project rule found for '{ui.safe_text(name)}'.",
             hint="Run 'gdiff project create' to create one.",
         )
     print(existing)
