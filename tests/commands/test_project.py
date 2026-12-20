@@ -196,6 +196,28 @@ def test_list_uses_full_id_when_display_name_matches_an_existing_project_dir(
     assert capsys.readouterr().out == "alpha-11111111-22222222\n"
 
 
+def test_list_disambiguates_escaped_display_name_collisions(
+    env: _Env, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env.projects = ["alpha\r-11111111", "alpha\\r-22222222"]
+    env.current = None
+
+    project.run_list()
+
+    assert capsys.readouterr().out == "alpha\\r-11111111\nalpha\\r-22222222\n"
+
+
+def test_list_uses_full_id_when_escaped_display_name_matches_another_escaped_project_id(
+    env: _Env, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env.projects = ["alpha\\r-11111111", "alpha\r-11111111-22222222"]
+    env.current = None
+
+    project.run_list()
+
+    assert capsys.readouterr().out == "alpha\\r\nalpha\\r-11111111-22222222\n"
+
+
 # run_path
 
 

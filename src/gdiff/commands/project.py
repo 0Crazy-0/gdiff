@@ -78,17 +78,22 @@ def run_list() -> None:
     if not projects:
         print("No project rules found.")
         return
-    counts = Counter(rules.project_display_name(project_id) for project_id in projects)
-    project_ids = set(projects)
+    counts = Counter(
+        ui.safe_text(rules.project_display_name(project_id)) for project_id in projects
+    )
+    safe_project_ids = {ui.safe_text(project_id) for project_id in projects}
     current = git.project_name()
     highlight = current in projects
     for project_id in projects:
         display = rules.project_display_name(project_id)
-        collides = counts[display] > 1 or (
+        safe_display = ui.safe_text(display)
+        collides = counts[safe_display] > 1 or (
             display != project_id
-            and (display in project_ids or rules.existing_project_dir(display) is not None)
+            and (
+                safe_display in safe_project_ids or rules.existing_project_dir(display) is not None
+            )
         )
-        label = ui.safe_text(project_id if collides else display)
+        label = ui.safe_text(project_id) if collides else safe_display
         if highlight:
             marker = "* " if project_id == current else "  "
             print(f"{marker}{label}")

@@ -77,10 +77,14 @@ def project_display_name(project_id: str) -> str:
 def project_label(project_id: str) -> str:
     """Return the display name unless it is ambiguous or matches another project ID."""
     display = project_display_name(project_id)
+    safe_display = safe_text(display)
     projects = list_projects()
-    matches = [other for other in projects if project_display_name(other) == display]
+    matches = [
+        other for other in projects if safe_text(project_display_name(other)) == safe_display
+    ]
     collides_with_id = display != project_id and (
-        display in projects or existing_project_dir(display) is not None
+        any(safe_text(other) == safe_display for other in projects)
+        or existing_project_dir(display) is not None
     )
     return display if matches == [project_id] and not collides_with_id else project_id
 
