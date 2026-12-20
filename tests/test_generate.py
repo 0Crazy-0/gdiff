@@ -218,9 +218,7 @@ def test_copy_with_user_rule(
     assert capsys.readouterr().out == "✓ Diff with rule copied to clipboard\n"
 
 
-def test_empty_project_rule_hints_project_reset(
-    env: _Env, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_empty_project_rule_hints_project_reset(env: _Env, monkeypatch: pytest.MonkeyPatch) -> None:
     project_rule = rules.project_rule_path("my-project")
     project_rule.parent.mkdir(parents=True)
     project_rule.write_bytes(b"")

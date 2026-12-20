@@ -108,8 +108,7 @@ def test_create_leaves_a_rule_created_in_the_meantime_untouched(
 
     assert env.writes == [(PROJECT_NAME, False)]
     assert capsys.readouterr().out == (
-        f"A project rule for '{PROJECT_NAME}' already exists at "
-        f"{env.rule_path} (left untouched).\n"
+        f"A project rule for '{PROJECT_NAME}' already exists at {env.rule_path} (left untouched).\n"
     )
 
 
@@ -139,9 +138,7 @@ def test_list_reports_when_there_are_no_projects(
     assert capsys.readouterr().out == "No project rules found.\n"
 
 
-def test_list_highlights_the_current_project(
-    env: _Env, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_list_highlights_the_current_project(env: _Env, capsys: pytest.CaptureFixture[str]) -> None:
     env.projects = ["alpha", PROJECT_NAME, "zeta"]
 
     project.run_list()
@@ -197,12 +194,12 @@ def test_list_uses_full_id_when_display_name_matches_an_existing_project_dir(
     project.run_list()
 
     assert capsys.readouterr().out == "alpha-11111111-22222222\n"
+
+
 # run_path
 
 
-def test_path_prints_the_project_rule_path(
-    env: _Env, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_path_prints_the_project_rule_path(env: _Env, capsys: pytest.CaptureFixture[str]) -> None:
     env.existing_rule = Path("projects") / PROJECT_NAME / "rule.txt"
 
     project.run_path()
@@ -256,9 +253,7 @@ def test_reset_overwrites_an_existing_rule_when_confirmed(
     )
 
 
-def test_reset_is_cancelled_when_declined(
-    env: _Env, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_reset_is_cancelled_when_declined(env: _Env, capsys: pytest.CaptureFixture[str]) -> None:
     env.existing_rule = Path("projects") / PROJECT_NAME / "rule.txt"
     env.answer = False
 
@@ -294,9 +289,7 @@ def test_remove_asks_and_deletes_when_confirmed(
     assert capsys.readouterr().out == f"✓ Removed project '{PROJECT_NAME}'\n"
 
 
-def test_remove_is_cancelled_when_declined(
-    env: _Env, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_remove_is_cancelled_when_declined(env: _Env, capsys: pytest.CaptureFixture[str]) -> None:
     env.existing_dir = Path("projects") / PROJECT_NAME
     env.answer = False
 
@@ -359,8 +352,7 @@ def test_run_with_an_unknown_action_raises(actions: list[str], action: str) -> N
         project.run(args)
 
     assert (
-        str(excinfo.value)
-        == f"Unknown project action: '{action}'. Valid actions: {VALID_ACTIONS}."
+        str(excinfo.value) == f"Unknown project action: '{action}'. Valid actions: {VALID_ACTIONS}."
     )
     assert actions == []
 
@@ -382,9 +374,7 @@ def test_run_rejects_a_name_for_actions_that_do_not_take_one(
 
 
 @pytest.mark.parametrize("name", [None, ""])
-def test_require_project_name_fails_when_git_returns_no_name(
-    env: _Env, name: str | None
-) -> None:
+def test_require_project_name_fails_when_git_returns_no_name(env: _Env, name: str | None) -> None:
     env.current = name
 
     with pytest.raises(GdiffError) as excinfo:

@@ -15,6 +15,7 @@ PROJECTS_DIRNAME = "projects"
 
 _PROJECT_SUFFIX_RE = re.compile(r"^(.+)-([0-9a-f]{8})$")
 
+
 def config_dir() -> Path:
     override = os.environ.get("GDIFF_CONFIG_HOME")
 
@@ -88,6 +89,8 @@ def find_projects(name_or_id: str) -> list[str]:
         for project_id in list_projects()
         if project_display_name(project_id) == name_or_id
     ]
+
+
 def list_projects() -> list[str]:
     """Return sorted names of projects that contain a rule.txt."""
     root = projects_dir()
