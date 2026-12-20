@@ -174,7 +174,9 @@ def write_project_rule(name: str, *, overwrite: bool = True) -> Path:
     """Copy the built-in rule to the project's config directory."""
     if not _is_valid_project_name(name):
         raise GdiffError(f"Invalid project name: '{name}'.")
-    return _copy_default_rule(project_rule_path(name), overwrite=overwrite)
+    target = project_rule_path(name)
+    _check_project_dir_case(target.parent, name)
+    return _copy_default_rule(target, overwrite=overwrite)
 
 
 def remove_project(name: str) -> Path:
@@ -211,6 +213,43 @@ def _is_file(path: Path) -> bool:
         return stat.S_ISREG(os.stat(path).st_mode)
     except (FileNotFoundError, NotADirectoryError):
         return False
+
+
+def _check_project_dir_case(project_dir: Path, name: str) -> None:
+    """Reject a project directory that resolves to an entry with different casing."""
+    try:
+        target_stat = os.stat(project_dir)
+    except (FileNotFoundError, NotADirectoryError):
+        return
+    except OSError as exc:
+        raise GdiffError(f"Cannot write {project_dir / RULE_FILENAME}: {exc}") from None
+    if not stat.S_ISDIR(target_stat.st_mode):
+        return
+    if _exact_project_entry(name) is not None:
+        return
+    alias = _case_alias_entry(project_dir.parent, target_stat)
+    if alias is not None:
+        raise GdiffError(
+            f"Cannot create project rule for '{name}': directory {project_dir} "
+            f"conflicts with existing directory '{alias.name}'."
+        )
+    raise GdiffError(
+        f"Cannot create project rule for '{name}': directory {project_dir} "
+        f"does not match '{name}' exactly."
+    )
+
+
+def _case_alias_entry(root: Path, target_stat: os.stat_result) -> Path | None:
+    try:
+        for entry in root.iterdir():
+            try:
+                if os.path.samestat(target_stat, os.stat(entry)):
+                    return entry
+            except OSError:
+                continue
+    except OSError:
+        return None
+    return None
 
 
 def _exact_project_entry(name: str) -> Path | None:

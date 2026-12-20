@@ -814,6 +814,122 @@ def test_write_project_rule_accepts_backslash_on_posix(
     assert target.read_text() == RULE_TEXT
 
 
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_write_project_rule_rejects_case_alias_directory(
+    paths: _Paths, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, overwrite: bool
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    existing = tmp_path / rules.PROJECTS_DIRNAME / "MyApp-12345678"
+    existing.mkdir(parents=True)
+    alias = tmp_path / rules.PROJECTS_DIRNAME / "myapp-12345678"
+
+    real_stat = os.stat
+
+    def casefold_stat(path: os.PathLike[str] | str, *args: object, **kwargs: object) -> object:
+        if Path(path) == alias:
+            return real_stat(existing, *args, **kwargs)
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(rules.os, "stat", casefold_stat)
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules.write_project_rule("myapp-12345678", overwrite=overwrite)
+
+    assert str(excinfo.value) == (
+        f"Cannot create project rule for 'myapp-12345678': directory {alias} "
+        "conflicts with existing directory 'MyApp-12345678'."
+    )
+    assert not (existing / rules.RULE_FILENAME).exists()
+
+
+def test_write_project_rule_wraps_project_dir_stat_error(
+    paths: _Paths, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    target = rules.project_rule_path("app")
+    real_stat = os.stat
+
+    def deny_project_dir(path: os.PathLike[str] | str, *args: object, **kwargs: object) -> object:
+        if Path(path) == target.parent:
+            raise PermissionError("permission denied")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(rules.os, "stat", deny_project_dir)
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules.write_project_rule("app", overwrite=False)
+
+    assert str(excinfo.value) == f"Cannot write {target}: permission denied"
+
+
+def test_write_project_rule_rejects_unmatched_directory_entry_without_samestat_alias(
+    paths: _Paths, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    existing = tmp_path / rules.PROJECTS_DIRNAME / "MyApp-12345678"
+    existing.mkdir(parents=True)
+    alias = tmp_path / rules.PROJECTS_DIRNAME / "myapp-12345678"
+
+    real_stat = os.stat
+
+    def casefold_stat(path: os.PathLike[str] | str, *args: object, **kwargs: object) -> object:
+        if Path(path) == alias:
+            return real_stat(existing, *args, **kwargs)
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(rules.os, "stat", casefold_stat)
+    monkeypatch.setattr(rules.os.path, "samestat", lambda a, b: False)
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules.write_project_rule("myapp-12345678", overwrite=False)
+
+    assert str(excinfo.value) == (
+        f"Cannot create project rule for 'myapp-12345678': directory {alias} "
+        "does not match 'myapp-12345678' exactly."
+    )
+    assert not (existing / rules.RULE_FILENAME).exists()
+
+
+def test_write_project_rule_case_alias_scan_skips_unreadable_entries(
+    paths: _Paths, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    root = tmp_path / rules.PROJECTS_DIRNAME
+    broken = root / "aaa-broken"
+    existing = root / "MyApp-12345678"
+    broken.mkdir(parents=True)
+    existing.mkdir(parents=True)
+    alias = root / "myapp-12345678"
+
+    real_stat = os.stat
+    real_iterdir = Path.iterdir
+
+    def ordered_iterdir(self: Path) -> object:
+        if self == root:
+            return iter([broken, existing])
+        return real_iterdir(self)
+
+    def fake_stat(path: os.PathLike[str] | str, *args: object, **kwargs: object) -> object:
+        target = Path(path)
+        if target == alias:
+            return real_stat(existing, *args, **kwargs)
+        if target == broken:
+            raise OSError("unreadable entry")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "iterdir", ordered_iterdir)
+    monkeypatch.setattr(rules.os, "stat", fake_stat)
+
+    with pytest.raises(GdiffError) as excinfo:
+        rules.write_project_rule("myapp-12345678", overwrite=False)
+
+    assert str(excinfo.value) == (
+        f"Cannot create project rule for 'myapp-12345678': directory {alias} "
+        "conflicts with existing directory 'MyApp-12345678'."
+    )
+    assert not (existing / rules.RULE_FILENAME).exists()
+
+
 # remove_project
 
 
