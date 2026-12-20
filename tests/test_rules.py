@@ -580,6 +580,7 @@ def test_check_rule_reports_a_file_it_cannot_stat(tmp_path: Path) -> None:
     assert not message.endswith(": None")
 
 
+@pytest.mark.skipif(os.sep != "/", reason="POSIX allows control characters in filenames")
 def test_check_rule_escapes_control_characters_in_empty_rule_error(tmp_path: Path) -> None:
     rule = tmp_path / "repo\x1b[31m\r-1234abcd" / rules.RULE_FILENAME
     rule.parent.mkdir(parents=True)
