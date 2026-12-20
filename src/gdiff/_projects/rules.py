@@ -1,16 +1,66 @@
 """Identity-bound project rule opening, atomic writing, and resetting."""
 
+import ctypes
 import errno
 import os
 import secrets
 import stat
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from gdiff._projects import fs as _fs
 from gdiff.errors import GdiffError
 
 RULE_FILENAME = "rule.txt"
+_RENAME_NOREPLACE = 1  # Linux renameat2(2) flag
+_RENAME_EXCL = 4  # macOS renameatx_np(2) flag
+_RENAME_NOREPLACE_FN: (
+    tuple[Callable[[int, bytes, int, bytes, int], int], int] | None | Literal[False]
+) = False
+
+
+def _load_rename_noreplace() -> tuple[Callable[[int, bytes, int, bytes, int], int], int] | None:
+    global _RENAME_NOREPLACE_FN
+    if _RENAME_NOREPLACE_FN is not False:
+        return _RENAME_NOREPLACE_FN
+    loaded: tuple[Callable[[int, bytes, int, bytes, int], int], int] | None = None
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        for symbol, flag in (("renameat2", _RENAME_NOREPLACE), ("renameatx_np", _RENAME_EXCL)):
+            func = getattr(libc, symbol, None)
+            if func is not None:
+                func.argtypes = [
+                    ctypes.c_int,
+                    ctypes.c_char_p,
+                    ctypes.c_int,
+                    ctypes.c_char_p,
+                    ctypes.c_uint,
+                ]
+                func.restype = ctypes.c_int
+                loaded = (func, flag)
+                break
+    except (OSError, AttributeError):
+        loaded = None
+    _RENAME_NOREPLACE_FN = loaded
+    return loaded
+
+
+def _rename_noreplace_fd(src_name: str, dst_name: str, dir_fd: int) -> bool:
+    loaded = _load_rename_noreplace()
+    if loaded is None:
+        return False
+    func, flag = loaded
+    ctypes.set_errno(0)
+    if func(dir_fd, os.fsencode(src_name), dir_fd, os.fsencode(dst_name), flag) == 0:
+        return True
+    err = ctypes.get_errno()
+    if err == errno.EEXIST:
+        raise FileExistsError(err, os.strerror(err), dst_name)
+    if err in _fs._HARD_LINK_UNSUPPORTED_ERRNOS:
+        return False
+    raise OSError(err, os.strerror(err), src_name)
 
 
 def _is_valid_project_name(name: str) -> bool:
@@ -246,6 +296,21 @@ def _write_rule_exclusive_path(target: Path, content: bytes, mode: int = 0o666) 
         raise
 
 
+def _publish_rule_exclusive_fd(dir_fd: int, tmp_name: str, content: bytes) -> bool:
+    """Publish a temp rule without overwriting; return True if tmp_name was consumed."""
+    try:
+        os.link(tmp_name, RULE_FILENAME, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+    except FileExistsError:
+        raise
+    except OSError as exc:
+        if exc.errno not in _fs._HARD_LINK_UNSUPPORTED_ERRNOS:
+            raise
+        if _rename_noreplace_fd(tmp_name, RULE_FILENAME, dir_fd):
+            return True
+        _write_rule_exclusive_fd(dir_fd, content)
+    return False
+
+
 def _write_project_rule_by_fd(target: Path, content: bytes, *, overwrite: bool) -> Path:
     dir_fd: int | None = None
     tmp_name: str | None = None
@@ -255,15 +320,8 @@ def _write_project_rule_by_fd(target: Path, content: bytes, *, overwrite: bool) 
         if overwrite:
             os.replace(tmp_name, RULE_FILENAME, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
             tmp_name = None
-        else:
-            try:
-                os.link(tmp_name, RULE_FILENAME, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
-            except FileExistsError:
-                raise
-            except OSError as exc:
-                if exc.errno not in _fs._HARD_LINK_UNSUPPORTED_ERRNOS:
-                    raise
-                _write_rule_exclusive_fd(dir_fd, content)
+        elif _publish_rule_exclusive_fd(dir_fd, tmp_name, content):
+            tmp_name = None
     except FileExistsError:
         if not overwrite:
             raise

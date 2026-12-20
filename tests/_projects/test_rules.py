@@ -248,6 +248,7 @@ def test_write_project_rule_by_fd_passes_dir_fd_and_content_to_fallback(
         "link",
         lambda *a, **k: (_ for _ in ()).throw(OSError(errno.EPERM, os.strerror(errno.EPERM))),
     )
+    monkeypatch.setattr(_project_rules, "_rename_noreplace_fd", lambda src, dst, dir_fd: False)
     monkeypatch.setattr(
         _project_rules,
         "_write_rule_exclusive_fd",
