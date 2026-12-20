@@ -110,7 +110,7 @@ def _success_message(diff_only: bool, using_default: bool, project_used: str | N
             label = rules.project_label(project_used)
         except GdiffError:
             label = project_used
-        return f"Diff with rule '{label}' copied to clipboard"
+        return f"Diff with rule '{ui.safe_text(label)}' copied to clipboard"
     if using_default:
         return "Diff with default rule copied to clipboard"
     return "Diff with rule copied to clipboard"

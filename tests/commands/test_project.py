@@ -328,6 +328,70 @@ def test_remove_is_cancelled_when_declined(env: _Env, capsys: pytest.CaptureFixt
     assert capsys.readouterr().out == "Operation cancelled.\n"
 
 
+def test_remove_escapes_control_characters_in_prompt_and_output(
+    env: _Env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    raw_name = "bad\x1b[31m\rname-1234abcd"
+    raw_dir = Path("projects") / raw_name
+    monkeypatch.setattr(rules, "find_projects", lambda name: [raw_name])
+    monkeypatch.setattr(rules, "existing_project_dir", lambda name: raw_dir)
+    env.answer = True
+
+    project.run_remove(raw_name)
+
+    escaped = "bad\\x1b[31m\\rname-1234abcd"
+    assert env.confirms == [f"Remove project '{escaped}' (projects/{escaped})?"]
+    assert env.removed == [raw_name]
+    assert capsys.readouterr().out == f"✓ Removed project '{escaped}'\n"
+
+
+def test_list_escapes_control_characters_in_project_labels(
+    env: _Env, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env.projects = ["alpha\x1b[2J-11111111"]
+    env.current = None
+
+    project.run_list()
+
+    assert capsys.readouterr().out == "alpha\\x1b[2J\n"
+
+
+def test_create_escapes_control_characters_in_output(
+    env: _Env, capsys: pytest.CaptureFixture[str]
+) -> None:
+    raw_name = "repo\x1b[31m-1234abcd"
+    env.current = raw_name
+    env.rule_path = Path("projects") / raw_name / "rule.txt"
+
+    project.run_create()
+
+    escaped = "repo\\x1b[31m-1234abcd"
+    assert capsys.readouterr().out == (
+        f"✓ Created project rule for '{escaped}' at projects/{escaped}/rule.txt\n"
+    )
+
+
+def test_reset_escapes_control_characters_in_prompt_and_output(
+    env: _Env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    raw_name = "repo\r\n-1234abcd"
+    raw_rule = Path("projects") / raw_name / "rule.txt"
+    env.current = raw_name
+    env.rule_path = raw_rule
+    monkeypatch.setattr(rules, "existing_project_rule", lambda name: raw_rule)
+    env.answer = True
+
+    project.run_reset()
+
+    escaped = "repo\\r\\n-1234abcd"
+    assert env.confirms == [
+        f"A project rule for '{escaped}' exists at projects/{escaped}/rule.txt. Overwrite?"
+    ]
+    assert capsys.readouterr().out == (
+        f"✓ Reset the rule for '{escaped}' to the built-in default at projects/{escaped}/rule.txt\n"
+    )
+
+
 # run
 
 

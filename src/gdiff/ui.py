@@ -40,6 +40,11 @@ def confirm(message: str) -> bool:
     return answer in ("y", "yes")
 
 
+def safe_text(value: object) -> str:
+    """Escape non-printable characters so terminal output cannot be altered."""
+    return "".join(ch if ch.isprintable() else ascii(ch)[1:-1] for ch in str(value))
+
+
 def _paint(code: str, text: str, stream: TextIO) -> str:
     if os.environ.get("NO_COLOR") or not stream.isatty():
         return text

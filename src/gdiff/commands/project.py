@@ -47,22 +47,30 @@ def build_help() -> str:
 
 def run_create() -> None:
     name = _require_project_name()
+    safe_name = ui.safe_text(name)
     existing = rules.existing_project_rule(name)
     if existing:
-        print(f"A project rule for '{name}' already exists at {existing} (left untouched).")
+        print(
+            f"A project rule for '{safe_name}' already exists at "
+            f"{ui.safe_text(existing)} (left untouched)."
+        )
         return
     try:
         target = rules.write_project_rule(name, overwrite=False)
     except FileExistsError:
         existing = rules.existing_project_rule(name)
         if existing:
-            print(f"A project rule for '{name}' already exists at {existing} (left untouched).")
+            print(
+                f"A project rule for '{safe_name}' already exists at "
+                f"{ui.safe_text(existing)} (left untouched)."
+            )
             return
         raise GdiffError(
-            f"Cannot create project rule for '{name}': destination {rules.project_rule_path(name)} "
+            f"Cannot create project rule for '{safe_name}': destination "
+            f"{ui.safe_text(rules.project_rule_path(name))} "
             "is blocked by an existing non-rule entry."
         ) from None
-    ui.success(f"Created project rule for '{name}' at {target}")
+    ui.success(f"Created project rule for '{safe_name}' at {ui.safe_text(target)}")
 
 
 def run_list() -> None:
@@ -80,7 +88,7 @@ def run_list() -> None:
             display != project_id
             and (display in project_ids or rules.existing_project_dir(display) is not None)
         )
-        label = project_id if collides else display
+        label = ui.safe_text(project_id if collides else display)
         if highlight:
             marker = "* " if project_id == current else "  "
             print(f"{marker}{label}")
@@ -101,44 +109,50 @@ def run_path() -> None:
 
 def run_reset() -> None:
     name = _require_project_name()
+    safe_name = ui.safe_text(name)
     existing = rules.existing_project_rule(name)
     if existing is None:
         raise GdiffError(
-            f"No project rule found for '{name}'.",
+            f"No project rule found for '{safe_name}'.",
             hint="Run 'gdiff project create' to create one.",
         )
-    if not ui.confirm(f"A project rule for '{name}' exists at {existing}. Overwrite?"):
+    if not ui.confirm(
+        f"A project rule for '{safe_name}' exists at {ui.safe_text(existing)}. Overwrite?"
+    ):
         print("Operation cancelled.")
         return
     target = rules.write_project_rule(name, overwrite=True)
-    ui.success(f"Reset the rule for '{name}' to the built-in default at {target}")
+    ui.success(
+        f"Reset the rule for '{safe_name}' to the built-in default at {ui.safe_text(target)}"
+    )
 
 
 def run_remove(name: str) -> None:
     matches = rules.find_projects(name)
     if not matches:
         raise GdiffError(
-            f"Project '{name}' not found.",
+            f"Project '{ui.safe_text(name)}' not found.",
             hint="Run 'gdiff project list' to see existing projects.",
         )
     if len(matches) > 1:
-        options = ", ".join(matches)
+        options = ", ".join(ui.safe_text(match) for match in matches)
         raise GdiffError(
-            f"Multiple projects match '{name}': {options}.",
+            f"Multiple projects match '{ui.safe_text(name)}': {options}.",
             hint="Specify the full project name with its hash.",
         )
     target_name = matches[0]
+    safe_target_name = ui.safe_text(target_name)
     target = rules.existing_project_dir(target_name)
     if target is None:
         raise GdiffError(
-            f"Project '{target_name}' not found.",
+            f"Project '{safe_target_name}' not found.",
             hint="Run 'gdiff project list' to see existing projects.",
         )
-    if not ui.confirm(f"Remove project '{target_name}' ({target})?"):
+    if not ui.confirm(f"Remove project '{safe_target_name}' ({ui.safe_text(target)})?"):
         print("Operation cancelled.")
         return
     rules.remove_project(target_name)
-    ui.success(f"Removed project '{target_name}'")
+    ui.success(f"Removed project '{safe_target_name}'")
 
 
 def run(args: argparse.Namespace) -> int:
