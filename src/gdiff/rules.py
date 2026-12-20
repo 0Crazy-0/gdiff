@@ -184,9 +184,13 @@ def remove_project(name: str) -> Path:
     return target
 
 
+def _is_valid_project_name(name: str) -> bool:
+    return bool(name) and "/" not in name and "\\" not in name and name not in (".", "..")
+
+
 def _exact_project_entry(name: str) -> Path | None:
     """Find a project directory matching name with exact case on every OS."""
-    if not name or "/" in name or "\\" in name or name in (".", ".."):
+    if not _is_valid_project_name(name):
         return None
     root = projects_dir()
     if not root.is_dir():
