@@ -177,6 +177,34 @@ def test_existing_project_rule_is_none_when_project_is_absent(
     assert rules.existing_project_rule("app") is None
 
 
+# find_projects
+
+
+def test_find_projects_prefers_exact_id_match(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    projects = tmp_path / "projects"
+    (projects / "app-11111111").mkdir(parents=True)
+    (projects / "app-11111111" / "rule.txt").write_text("r")
+    (projects / "app-22222222").mkdir(parents=True)
+    (projects / "app-22222222" / "rule.txt").write_text("r")
+
+    assert rules.find_projects("app-11111111") == ["app-11111111"]
+
+
+def test_find_projects_matches_by_display_name(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    projects = tmp_path / "projects"
+    for name in ("app-11111111", "app-22222222", "other-33333333"):
+        (projects / name).mkdir(parents=True)
+        (projects / name / "rule.txt").write_text("r")
+
+    assert rules.find_projects("app") == ["app-11111111", "app-22222222"]
+
+
 # list_projects
 
 
