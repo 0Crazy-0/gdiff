@@ -7,6 +7,9 @@ from pathlib import Path
 from gdiff.errors import GdiffError
 
 _OUTPUT_ENCODING = "utf-8"  # pragma: no mutate
+_MAX_COMPONENT_BYTES = 255
+_PROJECT_HASH_LENGTH = 8
+_MAX_PROJECT_NAME_BYTES = _MAX_COMPONENT_BYTES - 1 - _PROJECT_HASH_LENGTH
 
 
 def ensure_repo() -> None:
@@ -27,8 +30,20 @@ def project_name() -> str | None:
     name = common_dir.parent.name if common_dir.name == ".git" else common_dir.name
     if not name:
         return None
-    digest = hashlib.sha256(os.fsencode(common_dir)).hexdigest()[:8]
-    return f"{name}-{digest}"
+    digest = hashlib.sha256(os.fsencode(common_dir)).hexdigest()[:_PROJECT_HASH_LENGTH]
+    return f"{_truncate_fs_name(name, _MAX_PROJECT_NAME_BYTES)}-{digest}"
+
+
+def _truncate_fs_name(name: str, max_bytes: int) -> str:
+    kept: list[str] = []
+    size = 0
+    for ch in name:
+        ch_len = len(os.fsencode(ch))
+        if size + ch_len > max_bytes:
+            break
+        kept.append(ch)
+        size += ch_len
+    return "".join(kept)
 
 
 def has_staged() -> bool:

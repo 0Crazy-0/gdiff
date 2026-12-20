@@ -123,6 +123,65 @@ def test_project_name_returns_none_when_output_is_empty(
     assert git.project_name() is None
 
 
+def test_project_name_keeps_name_at_max_encoded_length_unchanged(
+    fake_git_bytes: _FakeGitBytes,
+) -> None:
+    name = "a" * 246
+    out = f"/repos/{name}/.git\n".encode()
+    fake_git_bytes.reply(0, out)
+
+    result = git.project_name()
+
+    assert result == _expected_id(out.removesuffix(b"\n"), name)
+    assert result is not None
+    assert len(os.fsencode(result)) == 255
+
+
+def test_project_name_truncates_long_ascii_name_to_fit_component_limit(
+    fake_git_bytes: _FakeGitBytes,
+) -> None:
+    name = "a" * 255
+    out = f"/repos/{name}/.git\n".encode()
+    fake_git_bytes.reply(0, out)
+
+    result = git.project_name()
+
+    assert result == _expected_id(out.removesuffix(b"\n"), "a" * 246)
+    assert result is not None
+    assert len(os.fsencode(result)) == 255
+
+
+def test_project_name_truncates_multibyte_utf8_name_on_character_boundary(
+    fake_git_bytes: _FakeGitBytes,
+) -> None:
+    name = "a" * 245 + "é"
+    out = f"/repos/{name}/.git\n".encode()
+    fake_git_bytes.reply(0, out)
+
+    result = git.project_name()
+
+    assert result == _expected_id(out.removesuffix(b"\n"), "a" * 245)
+    assert result is not None
+    assert len(os.fsencode(result)) == 254
+
+
+def test_project_name_distinguishes_long_names_sharing_prefix(
+    fake_git_bytes: _FakeGitBytes,
+) -> None:
+    prefix = "a" * 246
+    fake_git_bytes.reply(0, f"/repos/{prefix}one/.git\n".encode())
+    first = git.project_name()
+
+    fake_git_bytes.reply(0, f"/repos/{prefix}two/.git\n".encode())
+    second = git.project_name()
+
+    assert first is not None
+    assert second is not None
+    assert first != second
+    assert len(os.fsencode(first)) == 255
+    assert len(os.fsencode(second)) == 255
+
+
 # has_staged
 
 
