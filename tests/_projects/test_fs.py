@@ -171,27 +171,34 @@ def test_create_staging_dir_path_retries_mode_and_eexist(
     assert attempts == 2
 
 
-def test_restore_if_absent_fd_uses_dir_fd_and_nofollow(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: list[tuple[object, ...]] = []
+def test_restore_if_absent_fd_uses_noreplace_rename(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    src_dir = tmp_path / "stage"
+    dst_dir = tmp_path / "projects"
+    src_dir.mkdir()
+    dst_dir.mkdir()
+    staged = src_dir / "target"
+    staged.mkdir()
+    (staged / "rule.txt").write_text("staged")
 
-    def fake_stat(name: str, *, dir_fd: int, follow_symlinks: bool) -> None:
-        seen.append(("stat", name, dir_fd, follow_symlinks))
-        raise FileNotFoundError("absent")
+    src_fd = os.open(src_dir, os.O_RDONLY | os.O_DIRECTORY)
+    dst_fd = os.open(dst_dir, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        assert _fs._restore_if_absent_fd(src_fd, "target", dst_fd, "app") is True
+        assert not staged.exists()
+        assert (dst_dir / "app" / "rule.txt").read_text() == "staged"
 
-    monkeypatch.setattr(_fs.os, "stat", fake_stat)
-    monkeypatch.setattr(
-        _fs.os,
-        "rename",
-        lambda src, dst, *, src_dir_fd, dst_dir_fd: seen.append(
-            ("rename", src, dst, src_dir_fd, dst_dir_fd)
-        ),
-    )
+        staged.mkdir()
+        (staged / "rule.txt").write_text("old-staged")
+        (dst_dir / "app" / "rule.txt").write_text("new-entry")
 
-    _fs._restore_if_absent_fd(12, "target", 10, "app")
-    assert seen == [
-        ("stat", "app", 10, False),
-        ("rename", "target", "app", 12, 10),
-    ]
+        assert _fs._restore_if_absent_fd(src_fd, "target", dst_fd, "app") is False
+        assert (staged / "rule.txt").read_text() == "old-staged"
+        assert (dst_dir / "app" / "rule.txt").read_text() == "new-entry"
+    finally:
+        os.close(src_fd)
+        os.close(dst_fd)
 
 
 def test_close_fd_handles_none_valid_and_oserror(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -334,33 +341,47 @@ def test_stat_real_dir_rejects_files_symlinks_and_missing(tmp_path: Path) -> Non
     assert _fs._stat_real_dir(tmp_path / "missing") is None
 
 
-def test_restore_if_absent_fd_returns_false_when_rename_or_stat_fails(
+def test_restore_if_absent_fd_returns_false_when_noreplace_unavailable_or_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(_fs.os, "stat", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError()))
-    monkeypatch.setattr(_fs.os, "rename", lambda *a, **k: (_ for _ in ()).throw(OSError("denied")))
+    monkeypatch.setattr(_fs, "_get_libc_func", lambda name, argtypes: None)
+    monkeypatch.setattr(
+        _fs.os,
+        "rename",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("os.rename must not be called")),
+    )
     assert _fs._restore_if_absent_fd(12, "target", 10, "app") is False
 
-    monkeypatch.setattr(_fs.os, "stat", lambda *a, **k: (_ for _ in ()).throw(OSError("denied")))
-    assert _fs._restore_if_absent_fd(12, "target", 10, "app") is False
-
-    monkeypatch.setattr(_fs.os, "stat", lambda *a, **k: object())
+    monkeypatch.setattr(_fs, "_get_libc_func", lambda name, argtypes: lambda *a: -1)
     assert _fs._restore_if_absent_fd(12, "target", 10, "app") is False
 
 
-def test_restore_if_absent_path_returns_false_when_rename_or_lstat_fails(
+def test_restore_if_absent_path_preserves_existing_entry_and_handles_unavailable(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     src = tmp_path / "staged"
     dst = tmp_path / "app"
-    monkeypatch.setattr(_fs.os, "lstat", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError()))
-    monkeypatch.setattr(_fs.os, "rename", lambda *a, **k: (_ for _ in ()).throw(OSError("denied")))
-    assert _fs._restore_if_absent_path(src, dst) is False
+    src.mkdir()
+    (src / "rule.txt").write_text("staged")
 
-    monkeypatch.setattr(_fs.os, "lstat", lambda *a, **k: (_ for _ in ()).throw(OSError("denied")))
-    assert _fs._restore_if_absent_path(src, dst) is False
+    assert _fs._restore_if_absent_path(src, dst) is True
+    assert not src.exists()
+    assert (dst / "rule.txt").read_text() == "staged"
 
-    monkeypatch.setattr(_fs.os, "lstat", lambda *a, **k: object())
+    src.mkdir()
+    (src / "rule.txt").write_text("old-staged")
+    (dst / "rule.txt").write_text("new-entry")
+
+    assert _fs._restore_if_absent_path(src, dst) is False
+    assert (src / "rule.txt").read_text() == "old-staged"
+    assert (dst / "rule.txt").read_text() == "new-entry"
+
+    monkeypatch.setattr(_fs, "_get_libc_func", lambda name, argtypes: None)
+    monkeypatch.setattr(
+        _fs.os,
+        "rename",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("os.rename must not be called")),
+    )
     assert _fs._restore_if_absent_path(src, dst) is False
 
 
@@ -432,3 +453,169 @@ def test_remove_non_matching_entries_path_handles_skip_files_and_dirs(
     assert skip_entry.seen_follow == []
     assert file_entry.seen_follow == [False]
     assert dir_entry.seen_follow == [False]
+
+
+def test_get_libc_func_caches_loads_and_configures_signature(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[object, bool]] = []
+
+    class FakeFn:
+        argtypes: object = None
+        restype: object = None
+
+    fake_fn = FakeFn()
+
+    class FakeLib:
+        renameat2 = fake_fn
+
+    def fake_cdll(name: object, *, use_errno: bool) -> FakeLib:
+        calls.append((name, use_errno))
+        return FakeLib()
+
+    monkeypatch.setattr(_fs, "_LIBC", None)
+    monkeypatch.setattr(_fs, "_LIBC_LOADED", False)
+    monkeypatch.setattr(_fs.ctypes, "CDLL", fake_cdll)
+
+    argtypes = (_fs.ctypes.c_int,)
+    assert _fs._get_libc_func("renameat2", argtypes) is fake_fn
+    assert _fs._get_libc_func("renameat2", argtypes) is fake_fn
+    assert calls == [(None, True)]
+    assert fake_fn.argtypes == argtypes
+    assert fake_fn.restype is _fs.ctypes.c_int
+    assert _fs._get_libc_func("missing_symbol", argtypes) is None
+
+    monkeypatch.setattr(_fs, "_LIBC", None)
+    monkeypatch.setattr(_fs, "_LIBC_LOADED", False)
+    monkeypatch.setattr(
+        _fs.ctypes, "CDLL", lambda *a, **k: (_ for _ in ()).throw(OSError("no libc"))
+    )
+    assert _fs._get_libc_func("renameat2", argtypes) is None
+    assert _fs._LIBC is None
+    assert _fs._LIBC_LOADED is True
+
+
+@pytest.mark.parametrize(
+    ("platform", "func_name", "expected_flag"),
+    [
+        ("linux", "renameat2", _fs._RENAME_NOREPLACE),
+        ("darwin", "renameatx_np", _fs._RENAME_EXCL),
+    ],
+)
+def test_rename_noreplace_fd_dispatches_by_platform(
+    monkeypatch: pytest.MonkeyPatch,
+    platform: str,
+    func_name: str,
+    expected_flag: int,
+) -> None:
+    events: list[tuple[object, ...]] = []
+    monkeypatch.setattr(_fs.sys, "platform", platform)
+    monkeypatch.setattr(_fs.ctypes, "set_errno", lambda code: events.append(("errno", code)))
+
+    def fake_get(name: str, argtypes: tuple[object, ...]) -> object:
+        events.append(("get", name, argtypes))
+
+        def call(*args: object) -> int:
+            events.append(("call", *args))
+            return 0
+
+        return call
+
+    monkeypatch.setattr(_fs, "_get_libc_func", fake_get)
+    assert _fs._rename_noreplace_fd(12, "target", 10, "app") is True
+    assert events == [
+        ("get", func_name, _fs._RENAMEAT_NOREPLACE_ARGTYPES),
+        ("errno", 0),
+        ("call", 12, b"target", 10, b"app", expected_flag),
+    ]
+
+    monkeypatch.setattr(_fs, "_get_libc_func", lambda name, argtypes: lambda *a: -1)
+    assert _fs._rename_noreplace_fd(12, "target", 10, "app") is False
+
+    monkeypatch.setattr(_fs, "_get_libc_func", lambda name, argtypes: None)
+    assert _fs._rename_noreplace_fd(12, "target", 10, "app") is False
+
+
+def test_rename_noreplace_fd_unsupported_platform(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_fs.sys, "platform", "freebsd")
+    monkeypatch.setattr(
+        _fs,
+        "_get_libc_func",
+        lambda *a: (_ for _ in ()).throw(AssertionError("must not load libc")),
+    )
+    assert _fs._rename_noreplace_fd(12, "target", 10, "app") is False
+
+
+def test_rename_noreplace_path_dispatches_by_platform(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    src = tmp_path / "staged"
+    dst = tmp_path / "app"
+    events: list[tuple[object, ...]] = []
+
+    monkeypatch.setattr(_fs.sys, "platform", "win32")
+    monkeypatch.setattr(_fs.os, "rename", lambda s, d: events.append(("rename", s, d)))
+    assert _fs._rename_noreplace_path(src, dst) is True
+    assert events == [("rename", src, dst)]
+
+    monkeypatch.setattr(
+        _fs.os, "rename", lambda s, d: (_ for _ in ()).throw(FileExistsError("exists"))
+    )
+    assert _fs._rename_noreplace_path(src, dst) is False
+
+    events.clear()
+    monkeypatch.setattr(_fs.sys, "platform", "linux")
+    monkeypatch.setattr(_fs.ctypes, "set_errno", lambda code: events.append(("errno", code)))
+
+    def fake_linux_get(name: str, argtypes: tuple[object, ...]) -> object:
+        events.append(("get", name, argtypes))
+
+        def call(*args: object) -> int:
+            events.append(("call", *args))
+            return 0
+
+        return call
+
+    monkeypatch.setattr(_fs, "_get_libc_func", fake_linux_get)
+    assert _fs._rename_noreplace_path(src, dst) is True
+    assert events == [
+        ("get", "renameat2", _fs._RENAMEAT_NOREPLACE_ARGTYPES),
+        ("errno", 0),
+        ("call", _fs._AT_FDCWD_LINUX, os.fsencode(src), _fs._AT_FDCWD_LINUX, os.fsencode(dst), 1),
+    ]
+    monkeypatch.setattr(_fs, "_get_libc_func", lambda name, argtypes: lambda *a: -1)
+    assert _fs._rename_noreplace_path(src, dst) is False
+    monkeypatch.setattr(_fs, "_get_libc_func", lambda name, argtypes: None)
+    assert _fs._rename_noreplace_path(src, dst) is False
+
+    events.clear()
+    monkeypatch.setattr(_fs.sys, "platform", "darwin")
+
+    def fake_darwin_get(name: str, argtypes: tuple[object, ...]) -> object:
+        events.append(("get", name, argtypes))
+
+        def call(*args: object) -> int:
+            events.append(("call", *args))
+            return 0
+
+        return call
+
+    monkeypatch.setattr(_fs, "_get_libc_func", fake_darwin_get)
+    assert _fs._rename_noreplace_path(src, dst) is True
+    assert events == [
+        ("get", "renamex_np", _fs._RENAMEX_ARGTYPES),
+        ("errno", 0),
+        ("call", os.fsencode(src), os.fsencode(dst), _fs._RENAME_EXCL),
+    ]
+    monkeypatch.setattr(_fs, "_get_libc_func", lambda name, argtypes: lambda *a: -1)
+    assert _fs._rename_noreplace_path(src, dst) is False
+    monkeypatch.setattr(_fs, "_get_libc_func", lambda name, argtypes: None)
+    assert _fs._rename_noreplace_path(src, dst) is False
+
+    monkeypatch.setattr(_fs.sys, "platform", "freebsd")
+    monkeypatch.setattr(
+        _fs,
+        "_get_libc_func",
+        lambda *a: (_ for _ in ()).throw(AssertionError("must not load libc")),
+    )
+    assert _fs._rename_noreplace_path(src, dst) is False

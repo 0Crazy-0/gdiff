@@ -203,6 +203,110 @@ def test_remove_project_by_fd_stops_if_entry_replaced_before_rename(
     assert sorted(p.name for p in projects.iterdir()) == ["app", "old-app"]
 
 
+@_REQUIRES_DIR_FD
+def test_remove_project_by_fd_reports_staged_entry_when_restore_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GDIFF_CONFIG_HOME", str(tmp_path))
+    projects = tmp_path / rules.PROJECTS_DIRNAME
+    project_dir = projects / "app"
+    project_dir.mkdir(parents=True)
+    (project_dir / rules.RULE_FILENAME).write_text("old")
+    monkeypatch.setattr(_fs, "_restore_if_absent_fd", lambda *a: False)
+    real_rename = os.rename
+
+    def swap_then_rename(
+        src: str, dst: str, *, src_dir_fd: int | None = None, dst_dir_fd: int | None = None
+    ) -> None:
+        if src == "app" and src_dir_fd is not None and dst_dir_fd is not None:
+            real_rename(project_dir, projects / "old-app")
+            project_dir.mkdir()
+            (project_dir / rules.RULE_FILENAME).write_text("replacement")
+        real_rename(src, dst, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
+
+    monkeypatch.setattr(rules.os, "rename", swap_then_rename)
+
+    with rules.open_project_dir("app") as target:
+        assert target is not None
+        with pytest.raises(GdiffError) as excinfo:
+            _remove_by_fd("app", target)
+
+    staged = [
+        p / _project_remove._REMOVE_TARGET_NAME
+        for p in projects.iterdir()
+        if p.name.startswith(_fs._REMOVE_STAGE_PREFIX)
+    ]
+    assert len(staged) == 1
+    assert (staged[0] / rules.RULE_FILENAME).read_text() == "replacement"
+    assert str(excinfo.value) == "Project 'app' changed while waiting for confirmation."
+    assert excinfo.value.hint is not None
+    assert str(staged[0]) in excinfo.value.hint
+
+
+def test_verify_staged_dir_fd_contracts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    no_parent = _project_rules.ProjectTarget(
+        name="app", path=tmp_path / "app", dev=1, ino=2, _parent_fd=None, _dir_fd=11
+    )
+    with pytest.raises(AssertionError):
+        _project_remove._verify_staged_dir_fd("app", ".stage", 12, "target", no_parent)
+
+    expected = _fd_target(tmp_path)
+    stat_calls: list[tuple[object, ...]] = []
+    cleanup_calls: list[tuple[object, ...]] = []
+    wrapper_calls: list[tuple[object, ...]] = []
+    st_match = SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=2)
+    st_mismatch = SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_dev=9, st_ino=2)
+
+    monkeypatch.setattr(
+        _project_remove.os,
+        "stat",
+        lambda path, *, dir_fd, follow_symlinks: (
+            stat_calls.append((path, dir_fd, follow_symlinks)) or st_match
+        ),
+    )
+    monkeypatch.setattr(
+        _project_remove,
+        "_cleanup_failed_stage_fd",
+        lambda *a, **k: cleanup_calls.append((a, k)) or True,
+    )
+    monkeypatch.setattr(
+        _project_remove,
+        "_project_remove_failed_error",
+        lambda *a, **k: wrapper_calls.append((a, k)) or GdiffError("wrapped"),
+    )
+
+    _project_remove._verify_staged_dir_fd("app", ".stage", 12, "target", expected)
+    assert stat_calls == [("target", 12, False)]
+    assert cleanup_calls == []
+    assert wrapper_calls == []
+
+    monkeypatch.setattr(_project_remove.os, "stat", lambda *a, **k: st_mismatch)
+    with pytest.raises(GdiffError) as excinfo:
+        _project_remove._verify_staged_dir_fd("app", ".stage", 12, "target", expected)
+    assert str(excinfo.value) == "Project 'app' changed while waiting for confirmation."
+    assert cleanup_calls == [((12, "target", 10, "app"), {"renamed": True})]
+    assert wrapper_calls == []
+
+    cleanup_calls.clear()
+    monkeypatch.setattr(
+        _project_remove,
+        "_cleanup_failed_stage_fd",
+        lambda *a, **k: cleanup_calls.append((a, k)) or False,
+    )
+    with pytest.raises(GdiffError, match="wrapped"):
+        _project_remove._verify_staged_dir_fd("app", ".stage", 12, "target", expected)
+    assert cleanup_calls == [((12, "target", 10, "app"), {"renamed": True})]
+    assert len(wrapper_calls) == 1
+    args, kwargs = wrapper_calls[0]
+    assert args[0] == "app"
+    assert args[1] == expected.path
+    assert args[2] == expected.path.parent / ".stage"
+    assert str(args[3]) == "Project 'app' changed while waiting for confirmation."
+    assert kwargs == {"restored": False}
+
+
 def test_remove_project_by_path_isolates_dir_and_preserves_replacement(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1395,7 +1499,7 @@ def test_remove_project_by_fd_changed_target_cleanup_args(
     monkeypatch.setattr(
         _project_remove,
         "_cleanup_failed_stage_fd",
-        lambda *a, **k: cleanup_calls.append((a, k)) or False,
+        lambda *a, **k: cleanup_calls.append((a, k)) or True,
     )
     monkeypatch.setattr(
         _project_remove,
