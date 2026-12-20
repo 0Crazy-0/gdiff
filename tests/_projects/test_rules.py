@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import errno
 import os
 import stat
@@ -1865,3 +1866,246 @@ def test_matches_optional_identity_checks_present_and_matching_identity(
     st = SimpleNamespace(st_dev=1, st_ino=2)
 
     assert _project_rules._matches_optional_identity(st, expected_dev, expected_ino) is result
+
+
+def test_load_rename_noreplace_returns_cached_value_without_loading(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sentinel = (lambda a, b, c, d, e: 0, _project_rules._RENAME_NOREPLACE)
+    cdll_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+    monkeypatch.setattr(
+        ctypes,
+        "CDLL",
+        lambda *args, **kwargs: cdll_calls.append((args, kwargs)),
+    )
+
+    monkeypatch.setattr(_project_rules, "_RENAME_NOREPLACE_FN", sentinel)
+    assert _project_rules._load_rename_noreplace() is sentinel
+    assert cdll_calls == []
+
+    monkeypatch.setattr(_project_rules, "_RENAME_NOREPLACE_FN", None)
+    assert _project_rules._load_rename_noreplace() is None
+    assert cdll_calls == []
+
+
+def test_load_rename_noreplace_loads_and_caches_renameat2(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    renameat2 = SimpleNamespace()
+    renameatx_np = SimpleNamespace()
+    fake_libc = SimpleNamespace(renameat2=renameat2, renameatx_np=renameatx_np)
+    cdll_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+    def fake_cdll(*args: object, **kwargs: object) -> SimpleNamespace:
+        cdll_calls.append((args, kwargs))
+        return fake_libc
+
+    monkeypatch.setattr(_project_rules, "_RENAME_NOREPLACE_FN", False)
+    monkeypatch.setattr(ctypes, "CDLL", fake_cdll)
+
+    loaded = _project_rules._load_rename_noreplace()
+
+    assert loaded == (renameat2, _project_rules._RENAME_NOREPLACE)
+    assert _project_rules._RENAME_NOREPLACE_FN is loaded
+    assert cdll_calls == [((None,), {"use_errno": True})]
+    assert renameat2.argtypes == [
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_uint,
+    ]
+    assert renameat2.restype is ctypes.c_int
+    assert not hasattr(renameatx_np, "argtypes")
+
+    assert _project_rules._load_rename_noreplace() is loaded
+    assert cdll_calls == [((None,), {"use_errno": True})]
+
+
+def test_load_rename_noreplace_falls_back_to_renameatx_np(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    renameatx_np = SimpleNamespace()
+    fake_libc = SimpleNamespace(renameatx_np=renameatx_np)
+    monkeypatch.setattr(_project_rules, "_RENAME_NOREPLACE_FN", False)
+    monkeypatch.setattr(ctypes, "CDLL", lambda *args, **kwargs: fake_libc)
+
+    loaded = _project_rules._load_rename_noreplace()
+
+    assert loaded == (renameatx_np, _project_rules._RENAME_EXCL)
+    assert _project_rules._RENAME_NOREPLACE_FN is loaded
+    assert renameatx_np.argtypes == [
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_uint,
+    ]
+    assert renameatx_np.restype is ctypes.c_int
+
+
+def test_load_rename_noreplace_returns_none_when_symbols_missing_or_load_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(_project_rules, "_RENAME_NOREPLACE_FN", False)
+    monkeypatch.setattr(ctypes, "CDLL", lambda *args, **kwargs: SimpleNamespace())
+
+    assert _project_rules._load_rename_noreplace() is None
+    assert _project_rules._RENAME_NOREPLACE_FN is None
+
+    monkeypatch.setattr(_project_rules, "_RENAME_NOREPLACE_FN", False)
+    monkeypatch.setattr(
+        ctypes,
+        "CDLL",
+        lambda *args, **kwargs: (_ for _ in ()).throw(OSError("no libc")),
+    )
+
+    assert _project_rules._load_rename_noreplace() is None
+    assert _project_rules._RENAME_NOREPLACE_FN is None
+
+
+def test_rename_noreplace_fd_handles_success_and_unavailable_errno_branches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(_project_rules, "_load_rename_noreplace", lambda: None)
+    assert _project_rules._rename_noreplace_fd("src", "dst", 7) is False
+
+    set_errno_calls: list[int] = []
+    func_calls: list[tuple[int, bytes, int, bytes, int]] = []
+    monkeypatch.setattr(ctypes, "set_errno", set_errno_calls.append)
+
+    def succeed(d1: int, src: bytes, d2: int, dst: bytes, flag: int) -> int:
+        func_calls.append((d1, src, d2, dst, flag))
+        return 0
+
+    monkeypatch.setattr(
+        _project_rules,
+        "_load_rename_noreplace",
+        lambda: (succeed, _project_rules._RENAME_NOREPLACE),
+    )
+    assert _project_rules._rename_noreplace_fd("src", "dst", 7) is True
+    assert set_errno_calls == [0]
+    assert func_calls == [(7, b"src", 7, b"dst", _project_rules._RENAME_NOREPLACE)]
+
+    def fail_with(code: int) -> None:
+        set_errno_calls.clear()
+        monkeypatch.setattr(
+            _project_rules,
+            "_load_rename_noreplace",
+            lambda: (lambda d1, s, d2, t, f: -1, _project_rules._RENAME_NOREPLACE),
+        )
+        monkeypatch.setattr(ctypes, "get_errno", lambda: code)
+
+    fail_with(errno.EEXIST)
+    with pytest.raises(FileExistsError) as excinfo:
+        _project_rules._rename_noreplace_fd("src", "dst", 7)
+    assert set_errno_calls == [0]
+    assert excinfo.value.errno == errno.EEXIST
+    assert excinfo.value.strerror == os.strerror(errno.EEXIST)
+    assert excinfo.value.filename == "dst"
+
+    fail_with(errno.ENOSYS)
+    assert _project_rules._rename_noreplace_fd("src", "dst", 7) is False
+    assert set_errno_calls == [0]
+
+    fail_with(errno.EACCES)
+    with pytest.raises(OSError) as os_excinfo:
+        _project_rules._rename_noreplace_fd("src", "dst", 7)
+    assert type(os_excinfo.value) is PermissionError
+    assert set_errno_calls == [0]
+    assert os_excinfo.value.errno == errno.EACCES
+    assert os_excinfo.value.strerror == os.strerror(errno.EACCES)
+    assert os_excinfo.value.filename == "src"
+
+
+def test_write_project_rule_by_fd_does_not_unlink_when_publish_consumes_temp(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    target = tmp_path / rules.RULE_FILENAME
+    unlinked: list[tuple[str | Path, int | None]] = []
+    publish_calls: list[tuple[int, str, bytes]] = []
+    monkeypatch.setattr(rules.os, "open", lambda path, flags: 10)
+    monkeypatch.setattr(_project_rules, "_write_temp_rule_fd", lambda dir_fd, content: "tmp-name")
+    monkeypatch.setattr(
+        _project_rules,
+        "_publish_rule_exclusive_fd",
+        lambda dir_fd, tmp_name, content: publish_calls.append((dir_fd, tmp_name, content))
+        or True,
+    )
+    monkeypatch.setattr(
+        _fs, "_unlink_quietly", lambda path, *, dir_fd=None: unlinked.append((path, dir_fd))
+    )
+    monkeypatch.setattr(_fs, "_close_fd", lambda fd: None)
+
+    assert _project_rules._write_project_rule_by_fd(target, b"data", overwrite=False) == target
+    assert publish_calls == [(10, "tmp-name", b"data")]
+    assert unlinked == []
+
+
+def test_publish_rule_exclusive_fd_branches(monkeypatch: pytest.MonkeyPatch) -> None:
+    link_calls: list[tuple[str, str, int | None, int | None]] = []
+    rename_calls: list[tuple[str, str, int]] = []
+    write_calls: list[tuple[int, bytes]] = []
+
+    monkeypatch.setattr(
+        rules.os,
+        "link",
+        lambda src, dst, *, src_dir_fd=None, dst_dir_fd=None: link_calls.append(
+            (src, dst, src_dir_fd, dst_dir_fd)
+        ),
+    )
+    monkeypatch.setattr(
+        _project_rules,
+        "_rename_noreplace_fd",
+        lambda src, dst, dir_fd: rename_calls.append((src, dst, dir_fd)) or True,
+    )
+    monkeypatch.setattr(
+        _project_rules,
+        "_write_rule_exclusive_fd",
+        lambda dir_fd, content: write_calls.append((dir_fd, content)),
+    )
+
+    assert _project_rules._publish_rule_exclusive_fd(7, "tmp-name", b"data") is False
+    assert link_calls == [("tmp-name", rules.RULE_FILENAME, 7, 7)]
+    assert rename_calls == []
+    assert write_calls == []
+
+    monkeypatch.setattr(
+        rules.os,
+        "link",
+        lambda *a, **k: (_ for _ in ()).throw(FileExistsError("exists")),
+    )
+    with pytest.raises(FileExistsError):
+        _project_rules._publish_rule_exclusive_fd(7, "tmp-name", b"data")
+    assert rename_calls == []
+    assert write_calls == []
+
+    monkeypatch.setattr(
+        rules.os,
+        "link",
+        lambda *a, **k: (_ for _ in ()).throw(OSError(errno.EACCES, os.strerror(errno.EACCES))),
+    )
+    with pytest.raises(OSError) as excinfo:
+        _project_rules._publish_rule_exclusive_fd(7, "tmp-name", b"data")
+    assert excinfo.value.errno == errno.EACCES
+    assert rename_calls == []
+    assert write_calls == []
+
+    monkeypatch.setattr(
+        rules.os,
+        "link",
+        lambda *a, **k: (_ for _ in ()).throw(OSError(errno.EPERM, os.strerror(errno.EPERM))),
+    )
+    assert _project_rules._publish_rule_exclusive_fd(7, "tmp-name", b"data") is True
+    assert rename_calls == [("tmp-name", rules.RULE_FILENAME, 7)]
+    assert write_calls == []
+
+    rename_calls.clear()
+    monkeypatch.setattr(
+        _project_rules,
+        "_rename_noreplace_fd",
+        lambda src, dst, dir_fd: rename_calls.append((src, dst, dir_fd)) or False,
+    )
+    assert _project_rules._publish_rule_exclusive_fd(7, "tmp-name", b"data") is False
+    assert rename_calls == [("tmp-name", rules.RULE_FILENAME, 7)]
+    assert write_calls == [(7, b"data")]
