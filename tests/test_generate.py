@@ -79,18 +79,16 @@ def test_info_is_a_switch(flag: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("first", "second"),
+    "argv",
     [
-        ("-r", "-d"),
-        ("-r", "-w"),
-        ("-d", "-w"),
+        ["-r", "my-rule.txt", "-d"],
+        ["-r", "my-rule.txt", "-w"],
+        ["-d", "-w"],
     ],
 )
-def test_rule_diff_only_and_with_message_are_mutually_exclusive(
-    first: str, second: str
-) -> None:
+def test_rule_diff_only_and_with_message_are_mutually_exclusive(argv: list[str]) -> None:
     with pytest.raises(SystemExit):
-        _parse(first, "my-rule.txt", second) if first == "-r" else _parse(first, second)
+        _parse(*argv)
 
 
 # passed_flags
@@ -364,8 +362,10 @@ def test_commit_diff_is_used_when_a_commit_is_given(
 
 
 def test_with_message_requires_a_commit(env: _Env) -> None:
+    args = _args(with_message=True)
+
     with pytest.raises(GdiffError) as excinfo:
-        generate.run(_args(with_message=True))
+        generate.run(args)
 
     assert str(excinfo.value) == "'-w' requires '-c'."
     assert excinfo.value.hint == "Usage: gdiff -c [REF] -w [-i]"
@@ -373,8 +373,10 @@ def test_with_message_requires_a_commit(env: _Env) -> None:
 
 
 def test_info_requires_with_message(env: _Env) -> None:
+    args = _args(commit="1", with_info=True)
+
     with pytest.raises(GdiffError) as excinfo:
-        generate.run(_args(commit="1", with_info=True))
+        generate.run(args)
 
     assert str(excinfo.value) == "'-i' requires '-w'."
     assert excinfo.value.hint == "Usage: gdiff -c [REF] -w -i"
@@ -382,8 +384,10 @@ def test_info_requires_with_message(env: _Env) -> None:
 
 
 def test_info_without_commit_or_with_message_reports_with_message_first(env: _Env) -> None:
+    args = _args(with_info=True)
+
     with pytest.raises(GdiffError) as excinfo:
-        generate.run(_args(with_info=True))
+        generate.run(args)
 
     assert str(excinfo.value) == "'-i' requires '-w'."
 
