@@ -315,7 +315,7 @@ def _write_project_rule_by_fd(target: Path, content: bytes, *, overwrite: bool) 
     dir_fd: int | None = None
     tmp_name: str | None = None
     try:
-        dir_fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+        dir_fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         tmp_name = _write_temp_rule_fd(dir_fd, content)
         if overwrite:
             os.replace(tmp_name, RULE_FILENAME, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
@@ -335,10 +335,20 @@ def _write_project_rule_by_fd(target: Path, content: bytes, *, overwrite: bool) 
     return target
 
 
+def _ensure_real_dir_path(directory: Path) -> None:
+    dir_stat = os.lstat(directory)
+    if stat.S_ISLNK(dir_stat.st_mode):
+        raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), str(directory))
+    if not stat.S_ISDIR(dir_stat.st_mode):
+        raise OSError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), str(directory))
+
+
 def _write_project_rule_by_path(target: Path, content: bytes, *, overwrite: bool) -> Path:
     tmp_path: Path | None = None
     try:
+        _ensure_real_dir_path(target.parent)
         tmp_path = _write_temp_rule_path(target.parent, content)
+        _ensure_real_dir_path(target.parent)
         if overwrite:
             os.replace(tmp_path, target)
             tmp_path = None

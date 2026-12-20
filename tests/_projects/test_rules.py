@@ -206,7 +206,7 @@ def test_write_project_rule_by_fd_opens_dir_with_odirectory(
     monkeypatch.setattr(_fs, "_close_fd", lambda fd: None)
 
     assert _project_rules._write_project_rule_by_fd(target, b"data", overwrite=True) == target
-    assert seen_open == [(target.parent, os.O_RDONLY | os.O_DIRECTORY)]
+    assert seen_open == [(target.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)]
     assert seen_write == [(10, b"data")]
     assert seen_replace == [("tmp-name", rules.RULE_FILENAME, 10, 10)]
 
