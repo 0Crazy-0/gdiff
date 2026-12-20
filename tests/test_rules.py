@@ -505,7 +505,10 @@ def test_project_selection_rejects_symlinked_project_dir_and_rule(
     real_projects.mkdir()
     linked_root = config / rules.PROJECTS_DIRNAME
     config.mkdir()
-    linked_root.symlink_to(real_projects)
+    try:
+        linked_root.symlink_to(real_projects)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"symlinks unavailable in {tmp_path}: {exc}")
     monkeypatch.setenv("GDIFF_CONFIG_HOME", str(config))
 
     user_rule = config / rules.RULE_FILENAME
