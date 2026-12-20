@@ -1,67 +1,119 @@
 """Finding, validating and installing the commit-message rule. Never prints or asks."""
 
-import errno
 import os
 import re
-import secrets
 import shutil
 import stat
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 
+from gdiff._projects.fs import (
+    _SUPPORTS_DIR_FD,
+    _close_fd,
+    _create_staging_dir_fd,  # noqa: F401
+    _create_staging_dir_path,  # noqa: F401
+    _is_dir,
+    _is_file,
+    _is_real_dir,
+    _remove_dir_contents,  # noqa: F401
+    _restore_if_absent_fd,  # noqa: F401
+    _restore_if_absent_path,  # noqa: F401
+    _rmdir_quietly,  # noqa: F401
+    _rmtree_or_error,
+    _stat_real_dir,
+    _temp_remove_name,  # noqa: F401
+    _unlink_quietly,  # noqa: F401
+    _write_all,  # noqa: F401
+)
+from gdiff._projects.remove import (
+    _REMOVE_META_NAME,  # noqa: F401
+    _REMOVE_TARGET_NAME,
+    _encode_remove_meta,  # noqa: F401
+    _project_pending_removal_error,
+    _project_remove_failed_error,  # noqa: F401
+    _read_remove_meta,  # noqa: F401
+    _write_remove_meta_fd,  # noqa: F401
+    _write_remove_meta_path,  # noqa: F401
+)
+from gdiff._projects.remove import (
+    _find_pending_removals as _find_pending_removals_in_root,
+)
+from gdiff._projects.remove import (
+    _pending_project_target as _pending_project_target_in_root,
+)
+from gdiff._projects.remove import (
+    _remove_project_by_fd as _remove_project_by_fd_in_root,
+)
+from gdiff._projects.remove import (
+    _remove_project_by_path as _remove_project_by_path_impl,
+)
+from gdiff._projects.rules import (
+    RULE_FILENAME,
+    ProjectTarget,
+    _is_valid_project_name,
+    _matches_optional_identity,
+    _matches_regular_file,  # noqa: F401
+    _open_exact_project_dir_fd,
+    _project_changed_error,
+    _project_rule_changed_error,
+    _project_rule_missing_error,
+    _stat_rule_entry,  # noqa: F401
+    _temp_rule_name,  # noqa: F401
+    _verify_dir_entry_matches,  # noqa: F401
+    _verify_rule_path_matches,  # noqa: F401
+    _write_project_rule_by_fd,
+    _write_project_rule_by_path,
+    _write_rule_exclusive_fd,  # noqa: F401
+    _write_rule_exclusive_path,  # noqa: F401
+    _write_temp_rule_fd,  # noqa: F401
+    _write_temp_rule_path,  # noqa: F401
+)
+from gdiff._projects.rules import (
+    _reset_project_rule_by_fd as _reset_project_rule_by_fd_in_root,
+)
+from gdiff._projects.rules import (
+    _reset_project_rule_by_path as _reset_project_rule_by_path_impl,
+)
+from gdiff._projects.rules import (
+    _verify_projects_root_matches as _verify_projects_root_matches_in_root,
+)
 from gdiff.errors import GdiffError
 
 ALLOWED_SUFFIXES = (".txt",)
-RULE_FILENAME = "rule.txt"
 PROJECTS_DIRNAME = "projects"
 
 _PROJECT_SUFFIX_RE = re.compile(r"^(.+)-([0-9a-f]{8})$")
 
-_HARD_LINK_UNSUPPORTED_ERRNOS = frozenset(
-    code
-    for name in ("EPERM", "EOPNOTSUPP", "ENOTSUP", "ENOSYS", "EINVAL")
-    if (code := getattr(errno, name, None)) is not None
-)
-
-_SUPPORTS_DIR_FD = (
-    hasattr(os, "O_DIRECTORY")
-    and hasattr(os, "O_NOFOLLOW")
-    and os.open in os.supports_dir_fd
-    and os.stat in os.supports_dir_fd
-    and os.mkdir in os.supports_dir_fd
-    and os.listdir in os.supports_fd
-    and os.scandir in os.supports_fd
-    and os.rmdir in os.supports_dir_fd
-    and os.unlink in os.supports_dir_fd
-    and os.rename in os.supports_dir_fd
-    and os.link in os.supports_dir_fd
-)
-
-
-@dataclass(frozen=True)
-class ProjectTarget:
-    """Identity binding a destructive project confirmation to one filesystem instance."""
-
-    name: str
-    path: Path
-    dev: int
-    ino: int
-    dir_dev: int | None = None
-    dir_ino: int | None = None
-    _parent_fd: int | None = None
-    _dir_fd: int | None = None
-    _file_fd: int | None = None
-
-    def __repr__(self) -> str:
-        return (
-            f"ProjectTarget(name={self.name!r}, path={self.path!r}, "
-            f"dev={self.dev!r}, ino={self.ino!r}, "
-            f"dir_dev={self.dir_dev!r}, dir_ino={self.dir_ino!r})"
-        )
+__all__ = [
+    "ALLOWED_SUFFIXES",
+    "PROJECTS_DIRNAME",
+    "RULE_FILENAME",
+    "ProjectTarget",
+    "check_rule",
+    "config_dir",
+    "default_rule_path",
+    "existing_project_dir",
+    "existing_project_rule",
+    "existing_user_rule",
+    "find_projects",
+    "list_projects",
+    "open_project_dir",
+    "open_project_rule",
+    "project_display_name",
+    "project_label",
+    "project_rule_path",
+    "projects_dir",
+    "read_rule",
+    "remove_project",
+    "reset_project_rule",
+    "resolve_rule",
+    "user_rule_path",
+    "write_project_rule",
+    "write_user_rule",
+]
 
 
 def config_dir() -> Path:
@@ -104,12 +156,49 @@ def existing_project_rule(name: str) -> Path | None:
     """Return the project's rule.txt if its directory matches name exactly."""
     entry = _exact_project_entry(name)
     if entry is None:
+        pending = _find_pending_removals(name)
+        if pending:
+            raise _project_pending_removal_error(name, pending[0][0])
         return None
     candidate = entry / RULE_FILENAME
     try:
         return candidate if _is_file(candidate) else None
     except OSError as exc:
         raise GdiffError(f"Cannot read rule file {candidate}: {exc}") from None
+
+
+def _find_pending_removals(
+    name: str | None = None,
+) -> list[tuple[Path, str, int | None, int | None]]:
+    return _find_pending_removals_in_root(projects_dir(), name)
+
+
+def _pending_project_target(name: str) -> ProjectTarget:
+    return _pending_project_target_in_root(projects_dir(), name)
+
+
+def _verify_projects_root_matches(name: str, parent_fd: int, *, rule: bool) -> None:
+    _verify_projects_root_matches_in_root(projects_dir(), name, parent_fd, rule=rule)
+
+
+def _remove_project_by_fd(name: str, expected: ProjectTarget) -> Path:
+    return _remove_project_by_fd_in_root(projects_dir(), name, expected)
+
+
+def _remove_project_by_path(name: str, expected: ProjectTarget) -> Path:
+    target = None if expected._stage_name is not None else existing_project_dir(name)
+    return _remove_project_by_path_impl(target, name, expected)
+
+
+def _reset_project_rule_by_fd(name: str, expected: ProjectTarget, content: bytes) -> Path:
+    return _reset_project_rule_by_fd_in_root(projects_dir(), name, expected, content)
+
+
+def _reset_project_rule_by_path(name: str, expected: ProjectTarget, content: bytes) -> Path:
+    current_path = existing_project_rule(name)
+    if current_path is None:
+        raise _project_rule_missing_error(name)
+    return _reset_project_rule_by_path_impl(current_path, name, expected, content)
 
 
 @contextmanager
@@ -119,31 +208,51 @@ def open_project_dir(name: str) -> Iterator[ProjectTarget | None]:
         yield None
         return
     if not _SUPPORTS_DIR_FD:
-        entry = _exact_project_entry(name)
-        if entry is None:
-            yield None
-            return
-        try:
-            st = os.lstat(entry)
-        except OSError:
-            yield None
-            return
-        if not stat.S_ISDIR(st.st_mode):
-            yield None
-            return
-        yield ProjectTarget(name=name, path=entry, dev=st.st_dev, ino=st.st_ino)
+        yield _open_project_dir_path(name)
         return
 
     parent_fd: int | None = None
+    stage_fd: int | None = None
     dir_fd: int | None = None
     try:
-        root = projects_dir()
-        parent_fd, dir_fd = _open_exact_project_dir_fd(root, name)
-        if parent_fd is None or dir_fd is None:
-            yield None
-            return
+        parent_fd, stage_fd, dir_fd, target = _open_project_dir_fd(projects_dir(), name)
+        yield target
+    finally:
+        _close_fd(dir_fd)
+        _close_fd(stage_fd)
+        _close_fd(parent_fd)
+
+
+def _open_project_dir_path(name: str) -> ProjectTarget | None:
+    entry = _exact_project_entry(name)
+    if entry is not None:
+        st = _stat_real_dir(entry)
+        if st is None:
+            return None
+        return ProjectTarget(name=name, path=entry, dev=st.st_dev, ino=st.st_ino)
+    pending = _find_pending_removals(name)
+    if not pending:
+        return None
+    stage_dir, _, meta_dev, meta_ino = pending[0]
+    st = _stat_real_dir(stage_dir / _REMOVE_TARGET_NAME)
+    if st is None or not _matches_optional_identity(st, meta_dev, meta_ino):
+        return None
+    return ProjectTarget(
+        name=name,
+        path=projects_dir() / name,
+        dev=st.st_dev,
+        ino=st.st_ino,
+        _stage_name=stage_dir.name,
+    )
+
+
+def _open_project_dir_fd(
+    root: Path, name: str
+) -> tuple[int | None, int | None, int | None, ProjectTarget | None]:
+    parent_fd, dir_fd = _open_exact_project_dir_fd(root, name)
+    if parent_fd is not None and dir_fd is not None:
         st = os.fstat(dir_fd)
-        yield ProjectTarget(
+        target = ProjectTarget(
             name=name,
             path=root / name,
             dev=st.st_dev,
@@ -151,9 +260,37 @@ def open_project_dir(name: str) -> Iterator[ProjectTarget | None]:
             _parent_fd=parent_fd,
             _dir_fd=dir_fd,
         )
-    finally:
-        _close_fd(dir_fd)
-        _close_fd(parent_fd)
+        return parent_fd, None, dir_fd, target
+    pending = _find_pending_removals(name)
+    if not pending:
+        return None, None, None, None
+    stage_dir, _, meta_dev, meta_ino = pending[0]
+    stage_fd: int | None = None
+    try:
+        parent_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        stage_fd = os.open(
+            stage_dir.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd
+        )
+        dir_fd = os.open(
+            _REMOVE_TARGET_NAME,
+            os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+            dir_fd=stage_fd,
+        )
+        st = os.fstat(dir_fd)
+    except OSError:
+        return parent_fd, stage_fd, dir_fd, None
+    if not _matches_optional_identity(st, meta_dev, meta_ino):
+        return parent_fd, stage_fd, dir_fd, None
+    target = ProjectTarget(
+        name=name,
+        path=root / name,
+        dev=st.st_dev,
+        ino=st.st_ino,
+        _parent_fd=parent_fd,
+        _dir_fd=dir_fd,
+        _stage_name=stage_dir.name,
+    )
+    return parent_fd, stage_fd, dir_fd, target
 
 
 @contextmanager
@@ -248,10 +385,18 @@ def find_projects(name_or_id: str) -> list[str]:
         return []
     if existing_project_dir(name_or_id) is not None:
         return [name_or_id]
-    return [
+    matches = [
         project_id
         for project_id in list_projects()
         if project_display_name(project_id) == name_or_id
+    ]
+    if matches:
+        return matches
+    pending_names = sorted({entry[1] for entry in _find_pending_removals()})
+    if name_or_id in pending_names:
+        return [name_or_id]
+    return [
+        project_id for project_id in pending_names if project_display_name(project_id) == name_or_id
     ]
 
 
@@ -349,65 +494,6 @@ def write_project_rule(name: str, *, overwrite: bool = True) -> Path:
     return _write_project_rule_by_path(target, content, overwrite=overwrite)
 
 
-def _write_project_rule_by_fd(target: Path, content: bytes, *, overwrite: bool) -> Path:
-    dir_fd: int | None = None
-    tmp_name: str | None = None
-    try:
-        dir_fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
-        tmp_name = _write_temp_rule_fd(dir_fd, content)
-        if overwrite:
-            os.replace(tmp_name, RULE_FILENAME, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
-            tmp_name = None
-        else:
-            try:
-                os.link(tmp_name, RULE_FILENAME, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
-            except FileExistsError:
-                raise
-            except OSError as exc:
-                if exc.errno not in _HARD_LINK_UNSUPPORTED_ERRNOS:
-                    raise
-                _write_rule_exclusive_fd(dir_fd, content)
-    except FileExistsError:
-        if not overwrite:
-            raise
-        raise GdiffError(f"Cannot write {target}: file already exists") from None
-    except OSError as exc:
-        raise GdiffError(f"Cannot write {target}: {exc}") from None
-    finally:
-        if tmp_name is not None and dir_fd is not None:
-            _unlink_quietly(tmp_name, dir_fd=dir_fd)
-        _close_fd(dir_fd)
-    return target
-
-
-def _write_project_rule_by_path(target: Path, content: bytes, *, overwrite: bool) -> Path:
-    tmp_path: Path | None = None
-    try:
-        tmp_path = _write_temp_rule_path(target.parent, content)
-        if overwrite:
-            os.replace(tmp_path, target)
-            tmp_path = None
-        else:
-            try:
-                os.link(tmp_path, target)
-            except FileExistsError:
-                raise
-            except OSError as exc:
-                if exc.errno not in _HARD_LINK_UNSUPPORTED_ERRNOS:
-                    raise
-                _write_rule_exclusive_path(target, content)
-    except FileExistsError:
-        if not overwrite:
-            raise
-        raise GdiffError(f"Cannot write {target}: file already exists") from None
-    except OSError as exc:
-        raise GdiffError(f"Cannot write {target}: {exc}") from None
-    finally:
-        if tmp_path is not None:
-            _unlink_quietly(tmp_path)
-    return target
-
-
 def reset_project_rule(name: str, *, expected: ProjectTarget) -> Path:
     """Overwrite a project rule with the built-in default only if it is still the same instance."""
     if expected.name != name:
@@ -423,286 +509,23 @@ def reset_project_rule(name: str, *, expected: ProjectTarget) -> Path:
     return _reset_project_rule_by_path(name, expected, content)
 
 
-def _reset_project_rule_by_fd(name: str, expected: ProjectTarget, content: bytes) -> Path:
-    assert expected._parent_fd is not None and expected._dir_fd is not None
-    _verify_projects_root_matches(name, expected._parent_fd, rule=True)
-    _verify_dir_entry_matches(
-        name,
-        expected._parent_fd,
-        expected.dir_dev,
-        expected.dir_ino,
-        rule=True,
-    )
-    current = _stat_rule_entry(name, expected)
-    mode = stat.S_IMODE(current.st_mode)
-    tmp_name: str | None = None
-    try:
-        tmp_name = _write_temp_rule_fd(expected._dir_fd, content, mode=mode)
-        _verify_projects_root_matches(name, expected._parent_fd, rule=True)
-        _verify_dir_entry_matches(
-            name,
-            expected._parent_fd,
-            expected.dir_dev,
-            expected.dir_ino,
-            rule=True,
-        )
-        _stat_rule_entry(name, expected)
-        os.replace(
-            tmp_name, RULE_FILENAME, src_dir_fd=expected._dir_fd, dst_dir_fd=expected._dir_fd
-        )
-        tmp_name = None
-    except OSError as exc:
-        raise GdiffError(f"Cannot write {expected.path}: {exc}") from None
-    finally:
-        if tmp_name is not None:
-            _unlink_quietly(tmp_name, dir_fd=expected._dir_fd)
-    return expected.path
-
-
-def _stat_rule_entry(name: str, expected: ProjectTarget) -> os.stat_result:
-    assert expected._dir_fd is not None
-    try:
-        current = os.stat(RULE_FILENAME, dir_fd=expected._dir_fd, follow_symlinks=False)
-    except FileNotFoundError:
-        raise _project_rule_missing_error(name) from None
-    except OSError as exc:
-        if exc.errno in (errno.ELOOP, errno.EISDIR, errno.ENOTDIR):
-            raise _project_rule_changed_error(name) from None
-        raise GdiffError(f"Cannot write {expected.path}: {exc}") from None
-    if not _matches_regular_file(current, expected) or current.st_nlink == 0:
-        raise _project_rule_changed_error(name)
-    return current
-
-
-def _reset_project_rule_by_path(name: str, expected: ProjectTarget, content: bytes) -> Path:
-    current_path = existing_project_rule(name)
-    if current_path is None:
-        raise _project_rule_missing_error(name)
-    file_stat = _verify_rule_path_matches(name, current_path, expected)
-    mode = stat.S_IMODE(file_stat.st_mode)
-    tmp_path: Path | None = None
-    try:
-        tmp_path = _write_temp_rule_path(current_path.parent, content, mode=mode)
-        _verify_rule_path_matches(name, current_path, expected)
-        os.replace(tmp_path, current_path)
-        tmp_path = None
-    except OSError as exc:
-        raise GdiffError(f"Cannot write {current_path}: {exc}") from None
-    finally:
-        if tmp_path is not None:
-            _unlink_quietly(tmp_path)
-    return current_path
-
-
-def _verify_rule_path_matches(
-    name: str,
-    current_path: Path,
-    expected: ProjectTarget,
-) -> os.stat_result:
-    try:
-        dir_stat = os.lstat(current_path.parent)
-        file_stat = os.lstat(current_path)
-    except FileNotFoundError:
-        raise _project_rule_missing_error(name) from None
-    except OSError as exc:
-        raise GdiffError(f"Cannot write {current_path}: {exc}") from None
-    if (
-        not stat.S_ISDIR(dir_stat.st_mode)
-        or (dir_stat.st_dev, dir_stat.st_ino) != (expected.dir_dev, expected.dir_ino)
-        or not _matches_regular_file(file_stat, expected)
-    ):
-        raise _project_rule_changed_error(name)
-    return file_stat
-
-
-def _matches_regular_file(file_stat: os.stat_result, expected: ProjectTarget) -> bool:
-    return stat.S_ISREG(file_stat.st_mode) and (file_stat.st_dev, file_stat.st_ino) == (
-        expected.dev,
-        expected.ino,
-    )
-
-
 def remove_project(name: str, *, expected: ProjectTarget | None = None) -> Path:
     """Remove a project's config directory (exact case match).
 
     When ``expected`` is provided, remove only if the same directory instance
-    still occupies the project slot.
+    still occupies the project slot (or a matching staged removal directory).
     """
     if expected is None:
         target = existing_project_dir(name)
-        if target is None:
-            raise _project_missing_error(name)
-        return _rmtree_or_error(target)
+        if target is not None:
+            return _rmtree_or_error(target)
+        return _remove_project_by_path(name, _pending_project_target(name))
 
     if expected.name != name:
         raise _project_changed_error(name)
     if _SUPPORTS_DIR_FD and expected._parent_fd is not None and expected._dir_fd is not None:
         return _remove_project_by_fd(name, expected)
     return _remove_project_by_path(name, expected)
-
-
-def _remove_project_by_fd(name: str, expected: ProjectTarget) -> Path:
-    assert expected._parent_fd is not None and expected._dir_fd is not None
-    _verify_projects_root_matches(name, expected._parent_fd, rule=False)
-    _verify_dir_entry_matches(
-        name,
-        expected._parent_fd,
-        expected.dev,
-        expected.ino,
-        rule=False,
-    )
-    stage_name: str | None = None
-    stage_fd: int | None = None
-    entry_name = "target"
-    try:
-        stage_name, stage_fd = _create_staging_dir_fd(expected._parent_fd)
-        os.rename(name, entry_name, src_dir_fd=expected._parent_fd, dst_dir_fd=stage_fd)
-        moved = os.stat(entry_name, dir_fd=stage_fd, follow_symlinks=False)
-        if not stat.S_ISDIR(moved.st_mode) or (moved.st_dev, moved.st_ino) != (
-            expected.dev,
-            expected.ino,
-        ):
-            _restore_if_absent_fd(stage_fd, entry_name, expected._parent_fd, name)
-            raise _project_changed_error(name)
-        _remove_dir_contents(expected._dir_fd)
-        os.rmdir(entry_name, dir_fd=stage_fd)
-    except FileNotFoundError:
-        raise _project_missing_error(name, removed_during_prompt=True) from None
-    except OSError as exc:
-        raise GdiffError(f"Cannot remove project directory {expected.path}: {exc}") from None
-    finally:
-        _close_fd(stage_fd)
-        if stage_name is not None:
-            _rmdir_quietly(stage_name, dir_fd=expected._parent_fd)
-    return expected.path
-
-
-def _remove_project_by_path(name: str, expected: ProjectTarget) -> Path:
-    target = existing_project_dir(name)
-    if target is None:
-        raise _project_missing_error(name, removed_during_prompt=True)
-    try:
-        st = os.lstat(target)
-    except FileNotFoundError:
-        raise _project_missing_error(name, removed_during_prompt=True) from None
-    except OSError as exc:
-        raise GdiffError(f"Cannot remove project directory {target}: {exc}") from None
-    if not stat.S_ISDIR(st.st_mode) or (st.st_dev, st.st_ino) != (expected.dev, expected.ino):
-        raise _project_changed_error(name)
-    stage_dir: Path | None = None
-    try:
-        stage_dir = _create_staging_dir_path(target.parent)
-        staged_target = stage_dir / "target"
-        os.rename(target, staged_target)
-        moved = os.lstat(staged_target)
-        if not stat.S_ISDIR(moved.st_mode) or (moved.st_dev, moved.st_ino) != (
-            expected.dev,
-            expected.ino,
-        ):
-            _restore_if_absent_path(staged_target, target)
-            raise _project_changed_error(name)
-        _rmtree_or_error(staged_target, display_path=target)
-    except FileNotFoundError:
-        raise _project_missing_error(name, removed_during_prompt=True) from None
-    except OSError as exc:
-        raise GdiffError(f"Cannot remove project directory {target}: {exc}") from None
-    finally:
-        if stage_dir is not None:
-            _rmdir_quietly(stage_dir)
-    return target
-
-
-def _rmtree_or_error(target: Path, *, display_path: Path | None = None) -> Path:
-    label = display_path if display_path is not None else target
-    try:
-        shutil.rmtree(target)
-    except OSError as exc:
-        raise GdiffError(f"Cannot remove project directory {label}: {exc}") from None
-    return label
-
-
-def _is_valid_project_name(name: str) -> bool:
-    return bool(name) and "/" not in name and "\\" not in name and name not in (".", "..")
-
-
-def _close_fd(fd: int | None) -> None:
-    if fd is not None:
-        try:
-            os.close(fd)
-        except OSError:
-            pass
-
-
-def _open_exact_project_dir_fd(root: Path, name: str) -> tuple[int | None, int | None]:
-    parent_fd: int | None = None
-    try:
-        parent_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
-        if name not in os.listdir(parent_fd):
-            _close_fd(parent_fd)
-            return None, None
-        dir_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
-        return parent_fd, dir_fd
-    except OSError:
-        _close_fd(parent_fd)
-        return None, None
-
-
-def _verify_projects_root_matches(name: str, parent_fd: int, *, rule: bool) -> None:
-    try:
-        root_stat = os.stat(projects_dir())
-        parent_stat = os.fstat(parent_fd)
-    except FileNotFoundError:
-        if rule:
-            raise _project_rule_missing_error(name) from None
-        raise _project_missing_error(name, removed_during_prompt=True) from None
-    except OSError:
-        raise _project_rule_changed_error(name) if rule else _project_changed_error(name) from None
-    if (root_stat.st_dev, root_stat.st_ino) != (parent_stat.st_dev, parent_stat.st_ino):
-        raise _project_rule_changed_error(name) if rule else _project_changed_error(name)
-
-
-def _verify_dir_entry_matches(
-    name: str,
-    parent_fd: int,
-    expected_dev: int | None,
-    expected_ino: int | None,
-    *,
-    rule: bool,
-) -> None:
-    try:
-        current = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
-    except FileNotFoundError:
-        if rule:
-            raise _project_rule_missing_error(name) from None
-        raise _project_missing_error(name, removed_during_prompt=True) from None
-    except OSError:
-        raise _project_rule_changed_error(name) if rule else _project_changed_error(name) from None
-    if not stat.S_ISDIR(current.st_mode) or (current.st_dev, current.st_ino) != (
-        expected_dev,
-        expected_ino,
-    ):
-        raise _project_rule_changed_error(name) if rule else _project_changed_error(name)
-
-
-def _remove_dir_contents(dir_fd: int) -> None:
-    if isinstance(dir_fd, bool) or not isinstance(dir_fd, int) or dir_fd < 0:
-        raise ValueError(f"Expected a valid directory fd, got {dir_fd!r}")
-    with os.scandir(dir_fd) as it:
-        entries = list(it)
-    for entry in entries:
-        if entry.is_dir(follow_symlinks=False):
-            child_fd = os.open(
-                entry.name,
-                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-                dir_fd=dir_fd,
-            )
-            try:
-                _remove_dir_contents(child_fd)
-            finally:
-                _close_fd(child_fd)
-            os.rmdir(entry.name, dir_fd=dir_fd)
-        else:
-            os.unlink(entry.name, dir_fd=dir_fd)
 
 
 def _read_default_rule_bytes(target: Path) -> bytes:
@@ -715,250 +538,6 @@ def _read_default_rule_bytes(target: Path) -> bytes:
         raise GdiffError(f"Built-in rule file is missing: {source}") from None
     except OSError as exc:
         raise GdiffError(f"Cannot write {target}: {exc}") from None
-
-
-def _write_all(fd: int, data: bytes) -> None:
-    view = memoryview(data)
-    written = 0
-    while written < len(view):
-        written += os.write(fd, view[written:])
-
-
-def _temp_rule_name() -> str:
-    return f".{RULE_FILENAME}.{secrets.token_hex(8)}.tmp"
-
-
-def _write_temp_rule_fd(dir_fd: int, content: bytes, mode: int | None = None) -> str:
-    open_mode = 0o666 if mode is None else mode
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-    if hasattr(os, "O_BINARY"):
-        flags |= os.O_BINARY
-    for _ in range(16):
-        tmp_name = _temp_rule_name()
-        try:
-            fd = os.open(tmp_name, flags, open_mode, dir_fd=dir_fd)
-        except FileExistsError:
-            continue
-        break
-    else:
-        raise OSError(errno.EEXIST, os.strerror(errno.EEXIST))
-
-    closed = False  # pragma: no mutate
-    try:
-        _write_all(fd, content)
-        if mode is not None and hasattr(os, "fchmod"):
-            os.fchmod(fd, mode)
-        os.fsync(fd)
-        closed = True
-        os.close(fd)
-    except BaseException:
-        if not closed:
-            _close_fd(fd)
-        _unlink_quietly(tmp_name, dir_fd=dir_fd)
-        raise
-    return tmp_name
-
-
-def _write_temp_rule_path(directory: Path, content: bytes, mode: int = 0o666) -> Path:
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    if hasattr(os, "O_BINARY"):
-        flags |= os.O_BINARY
-    for _ in range(16):
-        tmp_path = directory / _temp_rule_name()
-        try:
-            fd = os.open(tmp_path, flags, mode)
-        except FileExistsError:
-            continue
-        break
-    else:
-        raise OSError(errno.EEXIST, os.strerror(errno.EEXIST))
-
-    closed = False  # pragma: no mutate
-    try:
-        _write_all(fd, content)
-        os.fsync(fd)
-        closed = True
-        os.close(fd)
-    except BaseException:
-        if not closed:
-            _close_fd(fd)
-        _unlink_quietly(tmp_path)
-        raise
-    return tmp_path
-
-
-def _write_rule_exclusive_fd(dir_fd: int, content: bytes, mode: int = 0o666) -> None:
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-    if hasattr(os, "O_BINARY"):
-        flags |= os.O_BINARY
-    fd = os.open(RULE_FILENAME, flags, mode, dir_fd=dir_fd)
-    closed = False  # pragma: no mutate
-    try:
-        _write_all(fd, content)
-        os.fsync(fd)
-        closed = True
-        os.close(fd)
-    except BaseException:
-        if not closed:
-            _close_fd(fd)
-        _unlink_quietly(RULE_FILENAME, dir_fd=dir_fd)
-        raise
-
-
-def _write_rule_exclusive_path(target: Path, content: bytes, mode: int = 0o666) -> None:
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    if hasattr(os, "O_BINARY"):
-        flags |= os.O_BINARY
-    fd = os.open(target, flags, mode)
-    closed = False  # pragma: no mutate
-    try:
-        _write_all(fd, content)
-        os.fsync(fd)
-        closed = True
-        os.close(fd)
-    except BaseException:
-        if not closed:
-            _close_fd(fd)
-        _unlink_quietly(target)
-        raise
-
-
-def _unlink_quietly(path: str | Path, *, dir_fd: int | None = None) -> None:
-    try:
-        if dir_fd is None:
-            os.unlink(path)
-        else:
-            os.unlink(path, dir_fd=dir_fd)
-    except OSError:
-        pass
-
-
-def _temp_remove_name() -> str:
-    return f".gdiff-remove-{secrets.token_hex(8)}"
-
-
-def _create_staging_dir_fd(parent_fd: int) -> tuple[str, int]:
-    for _ in range(16):
-        stage_name = _temp_remove_name()
-        try:
-            os.mkdir(stage_name, 0o700, dir_fd=parent_fd)
-        except FileExistsError:
-            continue
-        try:
-            stage_fd = os.open(
-                stage_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd
-            )
-        except BaseException:
-            _rmdir_quietly(stage_name, dir_fd=parent_fd)
-            raise
-        return stage_name, stage_fd
-    raise OSError(errno.EEXIST, os.strerror(errno.EEXIST))
-
-
-def _create_staging_dir_path(parent: Path) -> Path:
-    for _ in range(16):
-        stage_dir = parent / _temp_remove_name()
-        try:
-            os.mkdir(stage_dir, 0o700)
-        except FileExistsError:
-            continue
-        return stage_dir
-    raise OSError(errno.EEXIST, os.strerror(errno.EEXIST))
-
-
-def _rmdir_quietly(path: str | Path, *, dir_fd: int | None = None) -> None:
-    try:
-        if dir_fd is None:
-            os.rmdir(path)
-        else:
-            os.rmdir(path, dir_fd=dir_fd)
-    except OSError:
-        pass
-
-
-def _restore_if_absent_fd(src_dir_fd: int, src_name: str, dst_dir_fd: int, dst_name: str) -> None:
-    try:
-        os.stat(dst_name, dir_fd=dst_dir_fd, follow_symlinks=False)
-    except FileNotFoundError:
-        try:
-            os.rename(src_name, dst_name, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
-        except OSError:
-            pass
-    except OSError:
-        pass
-
-
-def _restore_if_absent_path(src: Path, dst: Path) -> None:
-    try:
-        os.lstat(dst)
-    except FileNotFoundError:
-        try:
-            os.rename(src, dst)
-        except OSError:
-            pass
-    except OSError:
-        pass
-
-
-def _project_missing_error(name: str, *, removed_during_prompt: bool = False) -> GdiffError:
-    if removed_during_prompt:
-        return GdiffError(
-            f"Project '{name}' no longer exists.",
-            hint="Run 'gdiff project list' to see existing projects.",
-        )
-    return GdiffError(
-        f"Project '{name}' not found.",
-        hint="Run 'gdiff project list' to see existing projects.",
-    )
-
-
-def _project_changed_error(name: str) -> GdiffError:
-    return GdiffError(
-        f"Project '{name}' changed while waiting for confirmation.",
-        hint=f"Nothing was removed. Run 'gdiff project remove {name}' again to review it.",
-    )
-
-
-def _project_rule_missing_error(name: str) -> GdiffError:
-    return GdiffError(
-        f"Project rule for '{name}' no longer exists.",
-        hint="Run 'gdiff project create' to create one.",
-    )
-
-
-def _project_rule_changed_error(name: str) -> GdiffError:
-    return GdiffError(
-        f"Project rule for '{name}' changed while waiting for confirmation.",
-        hint="Nothing was overwritten. Run 'gdiff project reset' again to review it.",
-    )
-
-
-def _is_dir(path: Path) -> bool:
-    """Return True if path is a directory, propagating OS errors other than absence."""
-    try:
-        return stat.S_ISDIR(path.stat().st_mode)
-    except (FileNotFoundError, NotADirectoryError):
-        return False
-
-
-def _is_real_dir(path: Path) -> bool:
-    """Return True if path is a directory (not a symlink), propagating other OS errors."""
-    try:
-        return stat.S_ISDIR(path.stat(follow_symlinks=False).st_mode)
-    except (FileNotFoundError, NotADirectoryError):
-        return False
-
-
-def _is_file(path: Path) -> bool:
-    """Return True if path is a regular file (not a symlink), propagating other OS errors."""
-    try:
-        return stat.S_ISREG(path.stat(follow_symlinks=False).st_mode)
-    except (FileNotFoundError, NotADirectoryError):
-        return False
 
 
 def _check_project_dir_case(name: str) -> None:
