@@ -205,6 +205,27 @@ def _cleanup_failed_stage_path(
     return restored
 
 
+def _verify_staged_dir_fd(
+    name: str,
+    stage_name: str,
+    stage_fd: int,
+    entry_name: str,
+    expected: _project_rules.ProjectTarget,
+) -> None:
+    assert expected._parent_fd is not None
+    moved = os.stat(entry_name, dir_fd=stage_fd, follow_symlinks=False)
+    if _project_rules._is_expected_dir(moved, expected):
+        return
+    restored = _cleanup_failed_stage_fd(
+        stage_fd, entry_name, expected._parent_fd, name, renamed=True
+    )
+    err = _project_rules._project_changed_error(name)
+    if not restored:
+        stage_dir = expected.path.parent / stage_name
+        raise _project_remove_failed_error(name, expected.path, stage_dir, err, restored=False)
+    raise err
+
+
 def _remove_project_by_fd(root: Path, name: str, expected: _project_rules.ProjectTarget) -> Path:
     assert expected._parent_fd is not None and expected._dir_fd is not None
     if expected._stage_name is not None:
@@ -226,10 +247,7 @@ def _remove_project_by_fd(root: Path, name: str, expected: _project_rules.Projec
         _write_remove_meta_fd(stage_fd, name, expected.dev, expected.ino)
         os.rename(name, entry_name, src_dir_fd=expected._parent_fd, dst_dir_fd=stage_fd)
         renamed = True
-        moved = os.stat(entry_name, dir_fd=stage_fd, follow_symlinks=False)
-        if not _project_rules._is_expected_dir(moved, expected):
-            _cleanup_failed_stage_fd(stage_fd, entry_name, expected._parent_fd, name, renamed=True)
-            raise _project_rules._project_changed_error(name)
+        _verify_staged_dir_fd(name, stage_name, stage_fd, entry_name, expected)
         _fs._remove_dir_contents(expected._dir_fd, defer_name=_project_rules.RULE_FILENAME)
         os.rmdir(entry_name, dir_fd=stage_fd)
         _fs._unlink_quietly(_REMOVE_META_NAME, dir_fd=stage_fd)

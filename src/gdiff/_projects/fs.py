@@ -1,15 +1,37 @@
 """Low-level POSIX and filesystem helpers for safe rule and project operations."""
 
+import ctypes
 import errno
 import os
 import secrets
 import shutil
 import stat
+import sys
 from pathlib import Path
+from typing import Any
 
 from gdiff.errors import GdiffError
 
 _REMOVE_STAGE_PREFIX = ".gdiff-remove-"
+
+_RENAME_NOREPLACE = 1
+_RENAME_EXCL = 4
+_AT_FDCWD_LINUX = -100
+_RENAMEAT_NOREPLACE_ARGTYPES = (
+    ctypes.c_int,
+    ctypes.c_char_p,
+    ctypes.c_int,
+    ctypes.c_char_p,
+    ctypes.c_uint,
+)
+_RENAMEX_ARGTYPES = (
+    ctypes.c_char_p,
+    ctypes.c_char_p,
+    ctypes.c_uint,
+)
+
+_LIBC: ctypes.CDLL | None = None
+_LIBC_LOADED = False
 
 _HARD_LINK_UNSUPPORTED_ERRNOS = frozenset(
     code
@@ -132,32 +154,97 @@ def _create_staging_dir_path(parent: Path) -> Path:
     raise OSError(errno.EEXIST, os.strerror(errno.EEXIST))
 
 
-def _restore_if_absent_fd(src_dir_fd: int, src_name: str, dst_dir_fd: int, dst_name: str) -> bool:
-    try:
-        os.stat(dst_name, dir_fd=dst_dir_fd, follow_symlinks=False)
-    except FileNotFoundError:
+def _get_libc_func(name: str, argtypes: tuple[object, ...]) -> Any | None:
+    global _LIBC, _LIBC_LOADED
+    if not _LIBC_LOADED:
         try:
-            os.rename(src_name, dst_name, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
+            _LIBC = ctypes.CDLL(None, use_errno=True)
         except OSError:
+            _LIBC = None
+        _LIBC_LOADED = True
+    if _LIBC is None:
+        return None
+    fn = getattr(_LIBC, name, None)
+    if fn is None:
+        return None
+    fn.argtypes = argtypes
+    fn.restype = ctypes.c_int
+    return fn
+
+
+def _rename_noreplace_fd(src_dir_fd: int, src_name: str, dst_dir_fd: int, dst_name: str) -> bool:
+    """Rename without replacing an existing destination entry; return False if unsafe or failed."""
+    if sys.platform == "linux":
+        fn = _get_libc_func("renameat2", _RENAMEAT_NOREPLACE_ARGTYPES)
+        if fn is None:
             return False
-        return True
-    except OSError:
-        return False
+        ctypes.set_errno(0)
+        return (
+            fn(
+                src_dir_fd,
+                os.fsencode(src_name),
+                dst_dir_fd,
+                os.fsencode(dst_name),
+                _RENAME_NOREPLACE,
+            )
+            == 0
+        )
+    if sys.platform == "darwin":
+        fn = _get_libc_func("renameatx_np", _RENAMEAT_NOREPLACE_ARGTYPES)
+        if fn is None:
+            return False
+        ctypes.set_errno(0)
+        return (
+            fn(
+                src_dir_fd,
+                os.fsencode(src_name),
+                dst_dir_fd,
+                os.fsencode(dst_name),
+                _RENAME_EXCL,
+            )
+            == 0
+        )
     return False
 
 
-def _restore_if_absent_path(src: Path, dst: Path) -> bool:
-    try:
-        os.lstat(dst)
-    except FileNotFoundError:
+def _rename_noreplace_path(src: Path, dst: Path) -> bool:
+    """Rename without replacing an existing destination entry; return False if unsafe or failed."""
+    if sys.platform == "win32":
         try:
             os.rename(src, dst)
         except OSError:
             return False
         return True
-    except OSError:
-        return False
+    if sys.platform == "linux":
+        fn = _get_libc_func("renameat2", _RENAMEAT_NOREPLACE_ARGTYPES)
+        if fn is None:
+            return False
+        ctypes.set_errno(0)
+        return (
+            fn(
+                _AT_FDCWD_LINUX,
+                os.fsencode(src),
+                _AT_FDCWD_LINUX,
+                os.fsencode(dst),
+                _RENAME_NOREPLACE,
+            )
+            == 0
+        )
+    if sys.platform == "darwin":
+        fn = _get_libc_func("renamex_np", _RENAMEX_ARGTYPES)
+        if fn is None:
+            return False
+        ctypes.set_errno(0)
+        return fn(os.fsencode(src), os.fsencode(dst), _RENAME_EXCL) == 0
     return False
+
+
+def _restore_if_absent_fd(src_dir_fd: int, src_name: str, dst_dir_fd: int, dst_name: str) -> bool:
+    return _rename_noreplace_fd(src_dir_fd, src_name, dst_dir_fd, dst_name)
+
+
+def _restore_if_absent_path(src: Path, dst: Path) -> bool:
+    return _rename_noreplace_path(src, dst)
 
 
 def _rmtree_or_error(target: Path, *, display_path: Path | None = None) -> Path:
